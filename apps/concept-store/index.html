@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23111111'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia,serif' font-size='18' fill='%23ffffff'%3EM%3C/text%3E%3C/svg%3E" />
     <title>The Concept Store</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
@@ -14,7 +15,10 @@
     <header id="top">
       <button id="home" type="button" class="logo">The Concept Store</button>
       <nav id="brands" aria-label="Brands"></nav>
-      <button id="bag-open" type="button" class="link">Bag <span id="bag-count">0</span></button>
+      <div class="top-actions">
+        <button id="cursor-toggle" type="button" class="chip" aria-pressed="true" title="Let Mira see what your cursor points at">Cursor sight</button>
+        <button id="bag-open" type="button" class="link">Bag <span id="bag-count">0</span></button>
+      </div>
     </header>
     <nav id="departments" aria-label="Departments"></nav>
 
@@ -52,7 +56,44 @@
       </div>
       <div id="dock-body">
         <p id="captions" aria-live="polite"></p>
+        <p id="cursor-readout" aria-live="off"></p>
+        <p id="heard" aria-live="polite" hidden></p>
+        <p id="audio-alert" role="alert" hidden></p>
         <p id="status" role="status">Stocking the floor…</p>
+        <div id="audio-bar">
+          <button id="mic-mute" type="button" class="chip mini" aria-pressed="false" disabled>Mute</button>
+          <button id="mic-interrupt" type="button" class="chip mini" disabled title="Stop Mira mid-sentence (Esc)">Interrupt</button>
+          <div id="mic-level" aria-hidden="true"><span id="mic-level-fill"></span></div>
+        </div>
+        <details id="audio-settings">
+          <summary>Audio &amp; Voice</summary>
+          <div class="audio-grid">
+            <label for="mic-select">Microphone
+              <select id="mic-select">
+                <option value="">System default</option>
+              </select>
+            </label>
+            <label for="speech-mode">Voice input
+              <select id="speech-mode">
+                <option value="hybrid">Native + English Assist (smooth barge-in)</option>
+                <option value="en-locked">English-Locked + Instant Barge-In</option>
+                <option value="native">Native Live only</option>
+              </select>
+            </label>
+            <label for="speech-locale">English accent
+              <select id="speech-locale">
+                <option value="en-US">English (US)</option>
+                <option value="en-SG">English (SG)</option>
+                <option value="en-GB">English (UK)</option>
+                <option value="en-AU">English (AU)</option>
+              </select>
+            </label>
+            <label class="inline-check" for="headphones-mode">
+              <input id="headphones-mode" type="checkbox" checked />
+              <span>Wearing headphones (instant barge-in)</span>
+            </label>
+          </div>
+        </details>
         <div id="say-here"></div>
         <button id="toggle" type="button" class="btn primary" data-state="idle">Talk to Mira</button>
       </div>

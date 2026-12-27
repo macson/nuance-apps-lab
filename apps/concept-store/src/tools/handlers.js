@@ -69,8 +69,19 @@ export function search(pieces, { query, max_price: most, size, ...floor } = {}) 
 
 /**
  * @param {{pieces: object[]}} store
+ * @param {{
+ *   getCursor?: () => {
+ *     enabled?: boolean,
+ *     target?: {summary?: string, pieceId?: string | null} | null,
+ *     photoPin?: {pieceId?: string, region?: string} | null,
+ *     pointer?: {region?: string, xNorm?: number, yNorm?: number} | null,
+ *     hints?: string[],
+ *     guide?: {label?: string, zone?: string, lastText?: string, arrived?: boolean} | null
+ *   } | null,
+ *   guideTo?: (asked: {target?: string, value?: string}) => {output: string, isError?: boolean}
+ * }} [options]
  */
-export function createFloor(store) {
+export function createFloor(store, { getCursor, guideTo } = {}) {
   const byId = new Map(store.pieces.map((piece) => [piece.id, piece]));
   /** Where on the floor the customer is: a brand, a department, who for ("" for all). */
   let where = { brand: "", department: "", audience: "" };
@@ -202,6 +213,48 @@ export function createFloor(store) {
       open = null;
       if (!filled.length) return { output: `The bag is open on the customer's screen, but no checkout button is showing yet: no piece in it has a size chosen.${waiting}`, isError: true };
       return { output: `The bag is open on the customer's screen with a checkout button for each brand: ${filled.map((cart) => `${cart.brand} (${cart.count} ${cart.count === 1 ? "piece" : "pieces"}, ${money(cart.total)})`).join("; ")}. Each opens that brand's own store in a new tab with those pieces already in the cart. The customer presses the button and pays there; nothing is bought until they do.${waiting}` };
+    },
+    get_cursor_context() {
+      const snap = getCursor?.() ?? null;
+      const openPiece = open ? byId.get(open) : null;
+      const parts = [];
+      if (snap && snap.enabled === false) {
+        parts.push("Cursor sight is turned off by the customer.");
+      } else {
+        if (snap?.pointer?.region) {
+          const xPct = Math.round((snap.pointer.xNorm ?? 0.5) * 100);
+          const yPct = Math.round((snap.pointer.yNorm ?? 0.5) * 100);
+          parts.push(`Cursor position: ${snap.pointer.region} of screen (${xPct}% across, ${yPct}% down).`);
+        }
+        if (snap?.target?.summary) {
+          const piece = snap.target.pieceId ? find(snap.target.pieceId) : null;
+          const idNote = piece ? ` (id ${piece.id}; never say the id aloud)` : "";
+          parts.push(`Currently over: ${snap.target.summary}${idNote}.`);
+        } else {
+          parts.push("The customer's cursor is not currently on a specific piece or control.");
+        }
+        if (Array.isArray(snap?.hints) && snap.hints.length) {
+          parts.push(`Visible controls: ${snap.hints.join("; ")}.`);
+        }
+        if (snap?.guide?.label) {
+          parts.push(`Active guide to ${snap.guide.label}: ${snap.guide.arrived ? "right on it, ready to click" : snap.guide.lastText}.`);
+        }
+      }
+      if (snap?.photoPin?.pieceId && snap.photoPin.region) {
+        const pinned = find(snap.photoPin.pieceId);
+        if (pinned) parts.push(`On the open photo, they pinned the ${snap.photoPin.region} area of ${describe(pinned)} (id ${pinned.id}; never say the id aloud).`);
+      }
+      if (openPiece) {
+        parts.push(`Open piece page: ${describe(openPiece)} (id ${openPiece.id}; never say the id aloud). ${stock(openPiece)}`);
+      }
+      return { output: parts.join(" ") };
+    },
+    guide_to(asked) {
+      const target = String(asked?.target ?? "").trim();
+      const value = String(asked?.value ?? "").trim();
+      if (!target) return { output: "Specify which target to guide the customer to (such as close, bag, checkout, add_to_bag, piece, or clear).", isError: true };
+      if (typeof guideTo === "function") return guideTo({ target, value });
+      return { output: `Directional guidance for "${target}" is unavailable right now.` , isError: true };
     },
   };
 

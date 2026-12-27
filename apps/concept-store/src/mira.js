@@ -18,8 +18,9 @@ const imagePart = (dataUrl) => ({ type: "input_image", image_url: dataUrl });
  * @param {Function} [options.createConversation] the SDK's factory (tests pass a double)
  * @param {typeof globalThis.fetch} [options.fetch]
  */
-export async function createMira({ endUserId, createConversation, fetch }) {
-  const session = await createSession({ body: { endUserId }, sdk: { mediaDevices: { cameraEnabled: false } }, createConversation, fetch });
+export async function createMira({ endUserId, microphoneId, createConversation, fetch }) {
+  const mediaDevices = { cameraEnabled: false, ...(microphoneId ? { microphoneId } : {}) };
+  const session = await createSession({ body: { endUserId }, sdk: { mediaDevices }, createConversation, fetch });
 
   return {
     /** What the dev panel, the say box and avatar-media are handed. */
@@ -29,6 +30,16 @@ export async function createMira({ endUserId, createConversation, fetch }) {
     },
     get avatar() {
       return session.avatar;
+    },
+    get state() {
+      return session.state ?? "idle";
+    },
+    get user() {
+      try {
+        return session.user ?? null;
+      } catch {
+        return null;
+      }
     },
     connect: () => session.connect(),
     end: () => session.disconnect(),
@@ -42,18 +53,31 @@ export async function createMira({ endUserId, createConversation, fetch }) {
     },
     /**
      * A quiet line of context (`thinking`): she may speak on it or let it
-     * pass. `{reply: true}` asks her to speak now.
+     * pass. `{reply: true}` asks her to speak now; `{whileSpeaking: "revise"}`
+     * lets her revise a reply already in progress.
      */
-    async addContext(text, { reply = false } = {}) {
+    async addContext(text, { reply = false, whileSpeaking } = {}) {
       if (typeof text !== "string" || text.trim() === "") return false;
-      await session.append("thinking", text.slice(0, 2000));
+      const options = whileSpeaking ? { whileSpeaking } : undefined;
+      await session.append("thinking", text.slice(0, 2000), options);
       if (reply) await session.sendInterfaceEvent({ type: "response.create" });
       return true;
     },
+    /** Stops Mira's spoken reply immediately (barge-in). */
+    async interrupt() {
+      try {
+        await session.sendInterfaceEvent({ type: "session.output_audio.interrupt" });
+        return true;
+      } catch {
+        return false;
+      }
+    },
     /**
      * The conversation's events, as the page uses them: `herWords(text)`,
-     * `replyEnded({answer})` (`answer` when the reply followed a tool result), `handedOff()`, `toolCall({callId, name, arguments})`,
-     * `speaking(on)`, and `change(event)` for the rest of `onChange`.
+     * `userWords(text)`, `replyEnded({answer})` (`answer` when the reply followed a tool result),
+     * `handedOff()`, `toolCall({callId, name, arguments})`, `speaking(on)`,
+     * `userSpeaking(on)`, `micSilent(on)`, `network(quality)`, `micChanged()`,
+     * and `change(event)` for the rest of `onChange`.
      *
      * @returns {() => void} stops listening
      */
@@ -62,16 +86,24 @@ export async function createMira({ endUserId, createConversation, fetch }) {
       const offs = [
         session.onDataEvent?.((envelope) => {
           const { role, text } = envelope?.payload ?? {};
-          if (envelope?.kind === "transcript.fragment" && role === "assistant" && typeof text === "string" && text !== "") call("herWords", text);
+          if (envelope?.kind !== "transcript.fragment" || typeof text !== "string" || text === "") return;
+          if (role === "assistant") call("herWords", text);
+          else if (role === "user") call("userWords", text);
         }),
         // The interface's own events: the SDK's `onEvent` carries the runtime's instead.
         session.onInterfaceEvent?.((event) => {
           if (event?.type === "session.output_audio.done") call("replyEnded", { answer: typeof event.delegation_id === "string" });
           else if (event?.type === "session.delegation.created") call("handedOff");
+          else if (event?.type === "error") call("interfaceError", event);
         }),
         session.onToolCall?.(({ callId, name, arguments: args }) => call("toolCall", { callId, name, arguments: args ?? {} })),
         session.onChange?.((event) => {
           if (event?.type === "speaking-changed" && event.participant === "avatar") call("speaking", event.isSpeaking === true);
+          else if (event?.type === "speaking-changed" && event.participant === "user") call("userSpeaking", event.isSpeaking === true);
+          else if (event?.type === "mic-silent-changed") call("micSilent", event.silent === true);
+          else if (event?.type === "network-changed") call("network", event.quality);
+          else if (event?.type === "link-poor") call("network", "poor");
+          else if (event?.type === "microphone-changed") call("micChanged");
           else call("change", event);
         }),
       ];

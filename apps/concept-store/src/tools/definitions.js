@@ -1,5 +1,5 @@
 /**
- * The retailer's six tools, as minted. Mira calls them; the page
+ * The retailer's eight tools, as minted. Mira calls them; the page
  * runs them (`handlers.js`).
  */
 import { DEPARTMENTS } from "../catalog.js";
@@ -85,5 +85,33 @@ export const TOOLS = Object.freeze([
     description:
       "Opens the customer's bag with a checkout button for each brand in it. A button opens that brand's own store with the customer's pieces already in the cart, where they pay. Call it when the customer says they are ready to buy or check out. It takes no arguments.",
     parameters: { type: "object", properties: {} },
+  },
+  {
+    type: "function",
+    name: "get_cursor_context",
+    description:
+      "Returns the customer's exact cursor screen region, what element or empty space it is over, nearby button directions, any pinned photo spot, and the open piece page.",
+    parameters: { type: "object", properties: {} },
+  },
+  {
+    type: "function",
+    name: "guide_to",
+    description:
+      "Spotlights a button, filter, size, or piece on the customer's screen and returns step-by-step direction from their current cursor position so you can guide them where to move and when to click. Use when they ask how to find or click something (such as the close button, bag, checkout, a size, or a piece).",
+    parameters: {
+      type: "object",
+      properties: {
+        target: {
+          type: "string",
+          enum: ["close", "bag", "add_to_bag", "checkout", "ask_mira", "home", "show_more", "cursor_sight", "size", "piece", "brand", "department", "clear"],
+          description: "What control or item to guide the customer's cursor to. Use 'clear' to stop guiding.",
+        },
+        value: {
+          type: "string",
+          description: "Optional specific value when target is 'size' (e.g. 'M'), 'piece' (piece id), 'brand', or 'department'.",
+        },
+      },
+      required: ["target"],
+    },
   },
 ]);
