@@ -1,16 +1,16 @@
 """Signs in to the Telegram account and answers its calls until Ctrl+C."""
 import asyncio
-import getpass
 import logging
 import os
 import re
 from pathlib import Path
 
 from pytgcalls import PyTgCalls
-from telethon import TelegramClient, events
+from telethon import events
 from telethon.tl import types
 
 import stand_in
+from accounts import set_up
 from audio import chime, load_clip, silence
 from line import Line
 from voice import ClipVoice
@@ -20,9 +20,8 @@ log = logging.getLogger("main")
 HERE = Path(__file__).resolve().parent
 SETTINGS = HERE / ".env"
 QUESTIONS = {
-    "TELEGRAM_API_ID": "API id, from https://my.telegram.org: ",
-    "TELEGRAM_API_HASH": "API hash, from the same page: ",
-    "ALLOWED_CALLERS": "Who may call it? Your own Telegram @username: ",
+    "TELEGRAM_API_ID": ("API id, a number from https://my.telegram.org: ", r"\d+"),
+    "TELEGRAM_API_HASH": ("API hash, 32 letters and numbers from the same page: ", r"[0-9a-fA-F]{32}"),
 }
 
 
@@ -66,38 +65,45 @@ def borrow_keys(path):
     return keys, None
 
 
-def settings():
-    """The environment, then .env; what is still missing is asked for and kept in .env."""
-    found = read_env(SETTINGS) if SETTINGS.exists() else {}
-    found.update({name: value for name, value in os.environ.items() if value.strip()})
+class Settings(dict):
+    """The environment, then .env. What is asked for in the window is kept in .env."""
 
-    def keep(name, value):
-        found[name] = value
-        with SETTINGS.open("a", encoding="utf-8") as out:
-            out.write(f"\n{name}={value}\n")
+    def __init__(self):
+        super().__init__(read_env(SETTINGS) if SETTINGS.exists() else {})
+        self.update({name: value for name, value in os.environ.items() if value.strip()})
 
-    while not (found.get("TELEGRAM_API_ID") and found.get("TELEGRAM_API_HASH")):
-        path = input("Path of a .env file that has your Telegram API id and hash (or press Enter to type them): ")
-        if not path.strip():
-            break
-        keys, problem = borrow_keys(path)
-        for name, value in keys.items():
-            keep(name, value)
-        print(problem or "Found the API id and hash. Nothing else in that file was used.")
-    for name, question in QUESTIONS.items():
-        while not found.get(name) or (name == "TELEGRAM_API_ID" and not found[name].isdigit()):
-            keep(name, input(question).strip())
-    return found
+    def _write(self, name, line):
+        """Put `line` where `name` was, so the file never says two things."""
+        old = SETTINGS.read_text(encoding="utf-8-sig", errors="replace").splitlines() if SETTINGS.exists() else []
+        kept = [text for text in old if text.strip().removeprefix("export ").partition("=")[0].strip() != name]
+        SETTINGS.write_text("\n".join(kept + line) + "\n", encoding="utf-8")
 
+    def keep(self, name, value):
+        self[name] = value
+        self._write(name, [f"{name}={value}"])
 
-async def user_ids(client, names):
-    ids = set()
-    for name in filter(None, (one.strip() for one in names.split(","))):
-        try:
-            ids.add(int(name) if name.isdigit() else await client.get_peer_id(name))
-        except Exception as error:
-            raise SystemExit(f"Telegram could not find {name} ({error}). Correct ALLOWED_CALLERS in {SETTINGS} and start again.")
-    return ids
+    def forget(self, *names):
+        for name in names:
+            self.pop(name, None)
+            self._write(name, [])
+
+    def complete(self):
+        """Ask for the keys that are missing, until they look right."""
+        while not all(re.fullmatch(valid, self.get(name, "")) for name, (_, valid) in QUESTIONS.items()):
+            path = input("Path of a .env file that has your Telegram API id and hash (or press Enter to type them): ")
+            if not path.strip():
+                break
+            keys, problem = borrow_keys(path)
+            for name, value in keys.items():
+                self.keep(name, value)
+            print(problem or "Found the API id and hash. Nothing else in that file was used.")
+        for name, (question, valid) in QUESTIONS.items():
+            while not re.fullmatch(valid, self.get(name, "")):
+                typed = input(question).strip()
+                if re.fullmatch(valid, typed):
+                    self.keep(name, typed)
+                elif typed:
+                    print("That doesn't look right. Copy it from the page and try again.")
 
 
 async def pick_voice(config):
@@ -114,21 +120,13 @@ async def pick_voice(config):
     return lambda: ServiceVoice(choice, greeting=clip)
 
 
-def ask(question, answer=input):
-    """Ask again until something is typed."""
-    while True:
-        typed = answer(question).strip()
-        if typed:
-            return typed
-
-
 async def watch(line, account, seconds=45):
     """Says what to check when no call arrives."""
     await asyncio.sleep(seconds)
     if not line.rings:
         log.info("still waiting: no call has reached this account yet")
         print(
-            f"No call yet. Check that you are calling {account}, from the account you named,\n"
+            f"No call yet. Check that you are calling {account}, from the account that may call,\n"
             "with a voice call, and that its Privacy and Security > Calls setting lets you call it."
         )
 
@@ -138,29 +136,21 @@ async def main(private=None):
     private = set() if private is None else private
     # .env and the session file are a login to the account: only their owner may read them.
     os.umask(0o077)
-    config = settings()
-    private.update(name.strip().lstrip("@") for name in config["ALLOWED_CALLERS"].split(",") if name.strip().lstrip("@"))
-    voice = await pick_voice(config)
+    settings = Settings()
+    settings.complete()
+    voice = await pick_voice(settings)
+    client, me, callers = await set_up(HERE / "mira", settings, private)
 
-    client = TelegramClient(str(HERE / "mira"), int(config["TELEGRAM_API_ID"]), config["TELEGRAM_API_HASH"])
-    log.info("connecting to Telegram")
-    await client.start(
-        phone=lambda: ask("The SPARE account's phone number, with country code (such as +65...): "),
-        code_callback=lambda: ask("The login code Telegram just sent to the spare account: "),
-        password=lambda: ask("Its two-step password (nothing shows while you type): ", getpass.getpass),
-    )
-    me = await client.get_me()
-    private.update(filter(None, (me.username, me.first_name, me.last_name)))
-    log.info("signed in")
-    allowed = await user_ids(client, config["ALLOWED_CALLERS"])
-    if me.id in allowed:
-        raise SystemExit(
-            f"ALLOWED_CALLERS names the account this is signed in to. It must name the account you call FROM. Correct it in {SETTINGS} and start again."
-        )
+    try:
+        await answer_calls(client, me, callers, voice, settings)
+    finally:
+        await client.disconnect()
 
+
+async def answer_calls(client, me, callers, voice, settings):
     @client.on(events.Raw(types.UpdatePhoneCall))
     async def note(update):
-        call = update.phone_call
+        call = getattr(update, "phone_call", None)
         if isinstance(call, types.PhoneCallDiscarded):
             reason = type(call.reason).__name__.removeprefix("PhoneCallDiscardReason")
             log.info("Telegram says the call is over: %s, %s s", reason, call.duration)
@@ -168,10 +158,10 @@ async def main(private=None):
     calls = PyTgCalls(client)
     line = Line(
         calls,
-        allowed=allowed,
+        allowed={user.id for user in callers},
         voice=voice,
         recordings=HERE / "recordings",
-        max_seconds=int(config.get("MAX_CALL_SECONDS") or 600),
+        max_seconds=int(settings.get("MAX_CALL_SECONDS") or 600),
     )
     await calls.start()
     account = "@" + me.username if me.username else me.first_name
@@ -184,6 +174,3 @@ async def main(private=None):
     finally:
         watching.cancel()
         await line.close()
-        await client.disconnect()
-
-

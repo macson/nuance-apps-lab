@@ -32,7 +32,9 @@ number (not a VoIP one), and your usual Telegram account to call from.
 
    The first run asks for the API id and hash (or the path of another
    project's `.env` that has them; it takes those two values and nothing
-   else), who may call, the account's number, and the code Telegram sends it. Type them only into that window.
+   else), the account's number, the code Telegram sends it, and who may call.
+   Anything typed wrong is asked for again. Each later start shows both
+   accounts and lets you change either. Type them only into that window.
    The answers are kept in `.env` and the login in `mira.session`. Both are
    private: anyone with the session file is signed in to the account.
 4. When it prints `Ready`, call the account from your usual one. You should
@@ -48,7 +50,7 @@ Read from `.env` or the environment. `.env.example` lists them.
 | Variable | Required | What it is |
 | --- | --- | --- |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | yes | From my.telegram.org. |
-| `ALLOWED_CALLERS` | yes | Usernames or numeric user ids, comma-separated. Everyone else is declined. |
+| `ALLOWED_CALLERS` | asked for | Usernames or numeric user ids, comma-separated. Everyone else is declined. |
 | `VOICE` | no | What answers: `parrot` (the default) says back what it heard, `clip` only plays the clip, a `ws://` address is a voice service. |
 | `CLIP` | no | An audio file to play as the call connects, in any format ffmpeg reads. Defaults to a chime. |
 | `MAX_CALL_SECONDS` | no | The longest a call may last. Defaults to 600. |
@@ -64,7 +66,8 @@ Read from `.env` or the environment. `.env.example` lists them.
   the real service is connected.
 - `stand_in.py` is a service with no model, for trying all of it.
 - `audio.py` is the sound: 16-bit mono PCM at 48 kHz, and changing its rate.
-- `main.py` signs in and waits. `start.py` starts it, explains errors in plain
+- `accounts.py` signs in and settles who may call.
+- `main.py` puts it together and waits for calls. `start.py` starts it, explains errors in plain
   words, and keeps `log.txt`, which leaves out keys, codes, names and numbers.
 
 It uses [py-tgcalls](https://github.com/pytgcalls/pytgcalls) (LGPL-3.0) for
@@ -75,6 +78,7 @@ the call and [Telethon](https://docs.telethon.dev) for the account.
 ```bash
 .venv/bin/python test/test_start.py
 .venv/bin/python test/test_settings.py
+.venv/bin/python test/test_accounts.py
 .venv/bin/python test/test_line.py
 .venv/bin/python test/test_voice.py
 ```

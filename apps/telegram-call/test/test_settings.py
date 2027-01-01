@@ -28,7 +28,9 @@ class SettingsTest(unittest.TestCase):
     def run_with(self, *answers):
         said = io.StringIO()
         with mock.patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(said):
-            return main.settings(), said.getvalue()
+            settings = main.Settings()
+            settings.complete()
+            return settings, said.getvalue()
 
     def test_takes_only_the_keys(self):
         for names in (("API_ID", "API_HASH"), ("TELEGRAM_API_ID", "TELEGRAM_API_HASH"), ("tg_app_id", "tg_app_hash")):
@@ -37,15 +39,15 @@ class SettingsTest(unittest.TestCase):
                 self.other.write_text(
                     f'# mine\nBOT_TOKEN=secret1\nSESSION_STRING=secret2\n{names[0]}=123 # id\nexport {names[1]}="{HASH}"\nCLIP=x\n'
                 )
-                found, said = self.run_with(f'"{self.other}"', "@boss")
-                self.assertEqual(found, {"TELEGRAM_API_ID": "123", "TELEGRAM_API_HASH": HASH, "ALLOWED_CALLERS": "@boss"})
+                found, said = self.run_with(f'"{self.other}"')
+                self.assertEqual(found, {"TELEGRAM_API_ID": "123", "TELEGRAM_API_HASH": HASH})
                 self.assertNotIn("secret", main.SETTINGS.read_text())
                 self.assertNotIn(HASH, said)
                 self.assertEqual(self.run_with()[0], found)  # The next run asks nothing.
 
     def test_says_what_it_could_not_find_then_lets_them_type(self):
         self.other.write_text("BOT_TOKEN=secret1\nAPI_ID=123\n")
-        found, said = self.run_with(str(self.folder / "nowhere"), str(self.other), "", "456", HASH, "@boss")
+        found, said = self.run_with(str(self.folder / "nowhere"), str(self.other), "", "abc", "456", "short", HASH)
         self.assertIn("Could not open that file", said)
         self.assertIn("no API_HASH", said)
         self.assertNotIn("secret", said)
@@ -56,6 +58,12 @@ class SettingsTest(unittest.TestCase):
         keys, problem = main.borrow_keys(str(self.other))
         self.assertEqual(keys, {})
         self.assertIn("more than one API_ID", problem)
+
+    def test_a_changed_answer_replaces_the_old_one(self):
+        main.SETTINGS.write_text("# mine\nALLOWED_CALLERS=@wrong\nVOICE=clip\nALLOWED_CALLERS=@wrong2\n")
+        settings = main.Settings()
+        settings.keep("ALLOWED_CALLERS", "5")
+        self.assertEqual(main.SETTINGS.read_text(), "# mine\nVOICE=clip\nALLOWED_CALLERS=5\n")
 
 
 if __name__ == "__main__":

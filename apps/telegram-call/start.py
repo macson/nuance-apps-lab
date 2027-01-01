@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-VERSION = "4 (1 January 2027)"
+VERSION = "5 (1 January 2027)"
 LOG = Path(__file__).resolve().parent / "log.txt"
 
 
@@ -71,6 +71,16 @@ def main():
     print(f"Telegram call test, version {VERSION}")
     log.info("version %s", VERSION)
     log.info("Python %s on %s %s", platform.python_version(), platform.platform(), platform.machine())
+    while run(log):
+        try:
+            input("\nPress Enter to try again, or close this window: ")
+        except (KeyboardInterrupt, EOFError):
+            return 1
+    return 0
+
+
+def run(log):
+    """One try. True if it stopped on a problem."""
     try:
         import main as app
 
@@ -80,12 +90,13 @@ def main():
     except SystemExit as stop:
         log.error("stopped: %s", stop)
         print(f"\nPROBLEM: {stop}")
+        return True
     except BaseException as error:
         log.exception("stopped by an error")
         print(f"\nPROBLEM: {explain(error) or f'something unexpected went wrong ({type(error).__name__}).'}")
         print("If that doesn't help, send the file log.txt from this folder. Keys, codes, names and phone numbers are left out of it.")
-        return 1
-    return 0
+        return True
+    return False
 
 
 if __name__ == "__main__":
