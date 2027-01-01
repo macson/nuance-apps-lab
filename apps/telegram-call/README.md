@@ -51,7 +51,7 @@ Read from `.env` or the environment. `.env.example` lists them.
 | --- | --- | --- |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | yes | From my.telegram.org. |
 | `ALLOWED_CALLERS` | asked for | Usernames or numeric user ids, comma-separated. Everyone else is declined. |
-| `VOICE` | no | What answers: `parrot` (the default) says back what it heard, `clip` only plays the clip, a `ws://` address is a voice service. |
+| `VOICE` | no | What answers: `test` (the default for now) plays 30 s of unbroken sound, 5 s of silence, then a beep a second, to find where sound is lost. `parrot` says back what it heard, `clip` only plays the clip, a `ws://` address is a voice service. |
 | `CLIP` | no | An audio file to play as the call connects, in any format ffmpeg reads. Defaults to a chime. |
 | `MAX_CALL_SECONDS` | no | The longest a call may last. Defaults to 600. |
 
@@ -83,6 +83,7 @@ the call and [Telethon](https://docs.telethon.dev) for the account.
 .venv/bin/python test/test_carry_over.py
 .venv/bin/python test/test_line.py
 .venv/bin/python test/test_voice.py
+.venv/bin/python test/test_library_log.py
 ```
 
 The last two place real encrypted calls between two lines on one machine,

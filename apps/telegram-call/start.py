@@ -6,11 +6,15 @@ phone numbers, codes, ids and names.
 import asyncio
 import logging
 import platform
+import queue
 import re
 import sys
+from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
 
-VERSION = "6 (1 January 2027)"
+import library_log
+
+VERSION = "7 (1 January 2027)"
 LOG = Path(__file__).resolve().parent / "log.txt"
 
 
@@ -63,8 +67,13 @@ def main():
     file.setFormatter(Safe("%(levelname)s %(name)s: %(message)s"))
     screen = logging.StreamHandler()
     screen.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
-    screen.addFilter(lambda record: record.name != "start")
-    logging.basicConfig(level=logging.INFO, handlers=[file, screen])
+    # Clicking in a Windows console stops whoever prints to it. That must not be the call.
+    lines = queue.SimpleQueue()
+    to_screen = QueueHandler(lines)
+    to_screen.addFilter(lambda record: record.name not in ("start", "webrtc", "ntgcalls"))
+    QueueListener(lines, screen).start()
+    logging.basicConfig(level=logging.INFO, handlers=[file, to_screen])
+    library_log.listen()
     for noisy in ("telethon", "aiohttp", "asyncio"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     log = logging.getLogger("start")

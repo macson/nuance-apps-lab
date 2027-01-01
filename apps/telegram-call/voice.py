@@ -9,7 +9,7 @@ import logging
 import time
 from collections import deque
 
-from audio import FRAME_BYTES, FRAME_SECONDS, level
+from audio import FRAME_BYTES, FRAME_SECONDS, level, silence, tone
 
 log = logging.getLogger("voice")
 
@@ -38,6 +38,36 @@ class ClipVoice(Voice):
         mouth.say(self.clip)
         async for _frame in ear:
             pass
+
+
+class SoundTest(Voice):
+    """Plays a fixed plan of sounds and ignores the caller, to find where sound to a phone is lost.
+
+    First an unbroken sound, then a gap, then a beep a second until the call
+    ends. Where the caller stops hearing it says what broke it: the time on
+    the call, the gap, or (if they hear it all) the voice that replies.
+    """
+
+    UNBROKEN = 30  # seconds
+    GAP = 5  # seconds
+
+    async def run(self, ear, mouth):
+        two_notes = tone(440, 0.5) + tone(660, 0.5)
+        beep = tone(880, 0.3) + silence(0.7)
+        log.info("SOUND TEST: unbroken sound for %s s", self.UNBROKEN)
+        mouth.say(two_notes * self.UNBROKEN)
+        await self._said(mouth)
+        log.info("SOUND TEST: silence for %s s", self.GAP)
+        await asyncio.sleep(self.GAP)
+        log.info("SOUND TEST: a beep a second until the call ends")
+        while True:
+            mouth.say(beep)
+            await self._said(mouth)
+
+    @staticmethod
+    async def _said(mouth):
+        while mouth.talking:
+            await asyncio.sleep(0.005)
 
 
 class Ear:

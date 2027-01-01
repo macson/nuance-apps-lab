@@ -14,7 +14,7 @@ import stand_in
 from accounts import set_up
 from audio import chime, load_clip, silence
 from line import Line
-from voice import ClipVoice
+from voice import ClipVoice, SoundTest
 from voice_service import ServiceVoice
 
 log = logging.getLogger("main")
@@ -108,16 +108,18 @@ class Settings(dict):
 
 
 async def pick_voice(config):
-    """What answers, from VOICE: `parrot` (the default), `clip`, or a voice service's ws:// address."""
+    """What answers, from VOICE: `test` (the default), `parrot`, `clip`, or a voice service's ws:// address."""
+    choice = config.get("VOICE") or "test"
+    if choice == "test":
+        return SoundTest
     clip_path = config.get("CLIP")
     clip = silence(0.5) + (load_clip(clip_path) if clip_path else chime())
-    choice = config.get("VOICE") or "parrot"
     if choice == "clip":
         return lambda: ClipVoice(clip)
     if choice == "parrot":
         choice, _stop = await stand_in.start()
     elif not choice.startswith(("ws://", "wss://")):
-        raise SystemExit("VOICE must be parrot, clip, or an address that starts with ws:// or wss://.")
+        raise SystemExit("VOICE must be test, parrot, clip, or an address that starts with ws:// or wss://.")
     return lambda: ServiceVoice(choice, greeting=clip)
 
 
