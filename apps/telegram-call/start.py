@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-VERSION = "5 (1 January 2027)"
+VERSION = "6 (1 January 2027)"
 LOG = Path(__file__).resolve().parent / "log.txt"
 
 

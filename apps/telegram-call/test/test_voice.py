@@ -71,13 +71,31 @@ class SpeechDetectorTest(unittest.TestCase):
         self.assertAlmostEqual(began, 1.12, delta=0.02)
         self.assertAlmostEqual(ended, 2.6, delta=0.02)
 
+    def test_hears_a_quiet_caller_and_one_in_a_noisy_room(self):
+        for room, voice in ((-75, -48), (-45, -28), (-35, -18)):
+            with self.subTest(room=room):
+                self.assertEqual([one for one, _ in self.hear((room, 1), (voice, 1), (room, 1))], ["start", "end"])
+
+    def test_hears_a_first_word_that_follows_silence(self):
+        self.assertEqual([one for one, _ in self.hear((-200, 1), (-20, 1), (-200, 1))], ["start", "end"])
+
     def test_ignores_a_steady_noise_a_cough_and_a_leak(self):
-        self.assertEqual(self.hear((-50, 20)), [])
+        for room in (-60, -50, -40, -32):
+            self.assertEqual(self.hear((-200, 0.5), (room, 20)), [])
+            self.assertEqual(self.hear((room, 5), mira_talking=True), [])
         self.assertEqual(self.hear((-65, 1), (-20, 0.08), (-65, 1)), [])
         self.assertEqual(self.hear((-55, 2), (-40, 2), mira_talking=True), [])
 
     def test_a_short_pause_is_not_the_end(self):
         self.assertEqual(len(self.hear((-65, 1), (-25, 1), (-65, 0.3), (-25, 1))), 1)
+
+
+class LouderTest(unittest.TestCase):
+    def test_a_quiet_voice_comes_back_at_a_normal_loudness(self):
+        for volume in (0.002, 0.02, 0.9):
+            quiet = Resampler(RATE, 16000)(tone(300, 1, volume) + silence(0.6))
+            self.assertAlmostEqual(level(stand_in.louder(quiet)[8000:16000]), stand_in.LOUDNESS, delta=1.5)
+        self.assertEqual(stand_in.louder(bytes(3200)), bytes(3200))
 
 
 class LateReplyTest(unittest.IsolatedAsyncioTestCase):
@@ -104,7 +122,7 @@ class LateReplyTest(unittest.IsolatedAsyncioTestCase):
         await voice.open()
         self.addAsyncCleanup(voice.close)
         talk = asyncio.create_task(voice.run(ear, mouth))
-        for frame in frames(tone(500, 0.3)):
+        for frame in frames(tone(500, 0.6)):
             ear.hear(frame)
         await until(lambda: "interrupt" in got, 2)
         await asyncio.sleep(0.1)
@@ -165,7 +183,7 @@ class VoiceCallTest(CallCase):
         await asyncio.sleep(0.3)
         self.assertFalse(self.loud(heard, 0.25))  # And stays stopped.
         await until(lambda: self.loud(heard), 3)
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(0.9)  # Past the beep.
         self.assertGreater(strength(bytes(heard[-int(RATE * 0.3) * 2 :]), 1200), 0.9)
         over.cancel()
         await line.close()

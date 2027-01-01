@@ -116,7 +116,11 @@ class Line:
             started = time.monotonic()
             mouth = Mouth(lambda frame: self.calls.send_frame(call.caller, Device.MICROPHONE, frame))
             talking = [asyncio.create_task(mouth.run()), asyncio.create_task(voice.run(call.ear, mouth))]
+            report = started + 10
             while not call.ended.is_set():
+                if time.monotonic() > report:
+                    report += 10
+                    log.info("last 10 s: sent %s; heard %s", mouth.meter.read(), call.ear.meter.read())
                 if time.monotonic() - started > self.max_seconds:
                     call.why = f"it reached the limit of {self.max_seconds} seconds (MAX_CALL_SECONDS)"
                     break

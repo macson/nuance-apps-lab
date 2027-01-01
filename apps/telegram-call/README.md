@@ -38,8 +38,8 @@ number (not a VoIP one), and your usual Telegram account to call from.
    The answers are kept in `.env` and the login in `mira.session`. Both are
    private: anyone with the session file is signed in to the account.
 4. When it prints `Ready`, call the account from your usual one. You should
-   hear a chime. Say a sentence and wait: it says it back. Talk over it, and it
-   stops.
+   hear a chime. Say a sentence and wait: it beeps, then says it back. Talk over
+   it, and it stops.
 5. Listen to the newest file in `recordings/`. Tell anyone who calls that they
    are being recorded.
 

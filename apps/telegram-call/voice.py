@@ -48,9 +48,11 @@ class Ear:
     def __init__(self):
         self.waiting = deque(maxlen=self.LONGEST)
         self.more = asyncio.Event()
+        self.meter = Meter()
 
     def hear(self, frame):
         self.waiting.append(frame)
+        self.meter(frame)
         self.more.set()
 
     def __aiter__(self):
@@ -73,6 +75,7 @@ class Mouth:
     def __init__(self, send):
         self._send = send
         self._left = bytearray()
+        self.meter = Meter()
 
     @property
     def talking(self):
@@ -93,6 +96,7 @@ class Mouth:
             frame = bytes(self._left[:FRAME_BYTES])
             del self._left[:FRAME_BYTES]
             await self._send(frame.ljust(FRAME_BYTES, b"\0"))
+            self.meter(frame)  # Only what was really sent.
             due += FRAME_SECONDS
             late = time.monotonic() - due
             if late > 0.2:
@@ -103,31 +107,51 @@ class Mouth:
 class SpeechDetector:
     """Tells when the caller starts and stops speaking, by loudness over the room's own noise.
 
+    The room's noise is the quietest tenth of a second of the last five:
+    speech always has gaps that long, and a steady noise has none quieter.
+    The empty silence before the phone's sound first arrives is not the room's.
+
     It asks for more, louder and longer, while Mira is talking: a cough, or
     her own voice leaking back from a loudspeaker, should not cut her off.
     """
 
-    OVER_NOISE = 12  # dB
-    QUIETEST = -48  # dB; nothing below this is speech
+    OVER_NOISE = 10  # dB
+    QUIETEST = -55  # dB; nothing below this is speech
+    LOUDEST_NOISE = -25  # dB; a caller this loud is always heard
+    TO_LEARN = 3  # tenths of a second to listen to the room before judging
+    SURE = 10  # tenths; until then, a room louder than NOISE_AT_FIRST may be a voice
+    NOISE_AT_FIRST = -40  # dB
     TO_START = 12  # frames of speech: 120 ms
     TO_END = 60  # frames of quiet: 600 ms
-    WHILE_TALKING_OVER_NOISE = 18
+    WHILE_TALKING_OVER_NOISE = 16
     WHILE_TALKING_TO_START = 20
 
     def __init__(self):
-        self.noise = -60.0
         self.speaking = False
+        self._tenth = []
+        self._tenths = deque(maxlen=50)
         self._loud = 0
         self._quiet = 0
+
+    @property
+    def noise(self):
+        most = self.LOUDEST_NOISE if len(self._tenths) >= self.SURE else self.NOISE_AT_FIRST
+        return min(most, min(self._tenths, default=most))
 
     def __call__(self, frame, mira_talking=False):
         """Returns "start", "end" or None."""
         loudness = level(frame)
+        if loudness == -100 and not self._tenths:
+            self._tenth = []
+            return None
+        self._tenth.append(loudness)
+        if len(self._tenth) == 10:
+            self._tenths.append(max(sum(self._tenth) / 10, -80.0))
+            self._tenth = []
+        if len(self._tenths) < self.TO_LEARN:
+            return None
         over = self.WHILE_TALKING_OVER_NOISE if mira_talking and not self.speaking else self.OVER_NOISE
         loud = loudness > max(self.noise + over, self.QUIETEST)
-        # The noise estimate falls quickly, rises more slowly, and barely moves for speech.
-        self.noise += (loudness - self.noise) * (0.1 if loudness < self.noise else 0.001 if loud else 0.02)
-        self.noise = max(self.noise, -80.0)
         if not self.speaking:
             self._loud = self._loud + 1 if loud else max(0, self._loud - 2)
             if self._loud >= (self.WHILE_TALKING_TO_START if mira_talking else self.TO_START):
@@ -139,3 +163,20 @@ class SpeechDetector:
                 self.speaking, self._loud = False, 0
                 return "end"
         return None
+
+
+class Meter:
+    """How many frames went by, and the loudest of them, since it was last read."""
+
+    def __init__(self):
+        self.frames, self.loudest = 0, -100.0
+
+    def __call__(self, frame):
+        self.frames += 1
+        self.loudest = max(self.loudest, level(frame))
+
+    def read(self):
+        """Such as `1000 frames, loudest -12 dB`."""
+        text = f"{self.frames} frames, " + (f"loudest {self.loudest:.0f} dB" if self.loudest > -100 else "all silent")
+        self.__init__()
+        return text

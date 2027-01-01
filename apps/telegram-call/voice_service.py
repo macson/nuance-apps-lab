@@ -20,8 +20,8 @@ import logging
 
 import aiohttp
 
-from audio import RATE, Resampler
-from voice import SpeechDetector, Voice
+from audio import FRAME_SECONDS, RATE, Resampler, frames
+from voice import Meter, SpeechDetector, Voice
 
 log = logging.getLogger("voice")
 TO_SERVICE_RATE = 16_000
@@ -53,6 +53,7 @@ class ServiceVoice(Voice):
         self.playing = False
         self.replying = False
         self.detect = SpeechDetector()
+        self.greeting_on = bool(self.greeting)
         mouth.say(self.greeting)
         listening = asyncio.create_task(self._listen(ear, mouth))
         speaking = asyncio.create_task(self._speak(mouth))
@@ -69,7 +70,9 @@ class ServiceVoice(Voice):
     async def _listen(self, ear, mouth):
         resample = Resampler(RATE, TO_SERVICE_RATE)
         async for frame in ear:
-            talking = mouth.talking or self.replying
+            self.greeting_on = self.greeting_on and mouth.talking
+            # The greeting is always played out: it tells them the call works.
+            talking = (mouth.talking or self.replying) and not self.greeting_on
             change = self.detect(frame, mira_talking=talking)
             if change == "start" and talking:
                 self.playing = self.replying = False
@@ -81,11 +84,14 @@ class ServiceVoice(Voice):
             await self.socket.send_bytes(resample(frame))
 
     async def _speak(self, mouth):
-        resample = Resampler(FROM_SERVICE_RATE, RATE)
+        resample, reply = Resampler(FROM_SERVICE_RATE, RATE), Meter()
         async for message in self.socket:
             if message.type == aiohttp.WSMsgType.BINARY:
                 if self.playing:
-                    mouth.say(resample(message.data))
+                    sound = resample(message.data)
+                    mouth.say(sound)
+                    for frame in frames(sound):
+                        reply(frame)
             elif message.type == aiohttp.WSMsgType.TEXT:
                 kind = json.loads(message.data).get("type")
                 if kind == "reply.start" and self.detect.speaking:
@@ -94,6 +100,8 @@ class ServiceVoice(Voice):
                 elif kind == "reply.start":
                     self.playing = self.replying = True
                     log.info("replying")
-                    resample = Resampler(FROM_SERVICE_RATE, RATE)
+                    resample, reply = Resampler(FROM_SERVICE_RATE, RATE), Meter()
                 elif kind == "reply.end":
+                    if self.playing:
+                        log.info("the reply is %.1f s long, loudest %.0f dB", reply.frames * FRAME_SECONDS, reply.loudest)
                     self.replying = False
