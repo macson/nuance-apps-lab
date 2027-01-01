@@ -27,6 +27,7 @@ from telethon.sessions import MemorySession  # noqa: E402
 
 from audio import FRAME_SECONDS, RATE, frames, tone  # noqa: E402
 from line import MONO, Line  # noqa: E402
+from voice import ClipVoice  # noqa: E402
 
 MIRA, BOSS, STRANGER = 1, 2, 3
 # RFC 3526 group 14, a 2048-bit safe prime, in place of the one Telegram sends.
@@ -151,7 +152,7 @@ class LineTest(unittest.IsolatedAsyncioTestCase):
         return calls
 
     def line(self, **options):
-        return Line(self.mira, **{"allowed": {BOSS}, "clip": tone(440, 2), "recordings": self.folder.name, **options})
+        return Line(self.mira, **{"allowed": {BOSS}, "voice": lambda: ClipVoice(tone(440, 2)), "recordings": self.folder.name, **options})
 
     async def ring(self, who):
         """Call Mira; returns the phone and a buffer of what it hears."""

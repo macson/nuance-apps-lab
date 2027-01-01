@@ -4,6 +4,8 @@ import math
 import subprocess
 import wave
 
+import numpy as np
+
 RATE = 48_000
 FRAME_SECONDS = 0.01
 FRAME_BYTES = int(RATE * FRAME_SECONDS) * 2
@@ -53,3 +55,50 @@ def open_recording(path):
     out.setsampwidth(2)
     out.setframerate(RATE)
     return out
+
+
+def level(frame):
+    """How loud a frame is, in dB below full scale (-100 for silence)."""
+    samples = np.frombuffer(frame, "<i2").astype(np.float32)
+    power = float(np.mean(samples * samples)) if len(samples) else 0.0
+    return max(-100.0, 10 * math.log10(power / 32768**2)) if power else -100.0
+
+
+class Resampler:
+    """Changes the sample rate of a stream, piece by piece, with no seams.
+
+    A low-pass filter goes before the rate drops and after it rises, so
+    nothing folds back into the voice as a whistle. It delays the sound by
+    about a millisecond.
+    """
+
+    def __init__(self, source, target):
+        shared = math.gcd(source, target)
+        self.up, self.down = target // shared, source // shared
+        widest = max(self.up, self.down)
+        half = 16 * widest
+        at = np.arange(-half, half + 1)
+        # The cut-off sits a little below the lower rate's limit.
+        taps = np.sinc(at * 0.9 / widest) * np.blackman(len(at))
+        self.taps = (taps * self.up / taps.sum()).astype(np.float32)
+        self.past = np.zeros(len(self.taps) - 1, np.float32)
+        self.phase = 0
+        self.odd = b""
+
+    def __call__(self, pcm):
+        if self.up == self.down:
+            return pcm
+        pcm = self.odd + pcm
+        whole = len(pcm) // 2 * 2
+        pcm, self.odd = pcm[:whole], pcm[whole:]
+        if not pcm:
+            return b""
+        samples = np.frombuffer(pcm, "<i2").astype(np.float32)
+        spread = np.zeros(len(samples) * self.up, np.float32)
+        spread[:: self.up] = samples
+        joined = np.concatenate([self.past, spread])
+        smooth = np.convolve(joined, self.taps, "valid")
+        self.past = joined[len(joined) - len(self.past) :]
+        out = smooth[self.phase :: self.down]
+        self.phase = (self.phase - len(smooth)) % self.down
+        return np.clip(np.rint(out), -32768, 32767).astype("<i2").tobytes()

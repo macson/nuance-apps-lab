@@ -8,8 +8,11 @@ from pathlib import Path
 from pytgcalls import PyTgCalls
 from telethon import TelegramClient
 
+import stand_in
 from audio import chime, load_clip, silence
 from line import Line
+from voice import ClipVoice
+from voice_service import ServiceVoice
 
 HERE = Path(__file__).resolve().parent
 SETTINGS = HERE / ".env"
@@ -94,14 +97,27 @@ async def user_ids(client, names):
     return ids
 
 
+async def pick_voice(config):
+    """What answers, from VOICE: `parrot` (the default), `clip`, or a voice service's ws:// address."""
+    clip_path = config.get("CLIP")
+    clip = silence(0.5) + (load_clip(clip_path) if clip_path else chime())
+    choice = config.get("VOICE") or "parrot"
+    if choice == "clip":
+        return lambda: ClipVoice(clip)
+    if choice == "parrot":
+        choice, _stop = await stand_in.start()
+    elif not choice.startswith(("ws://", "wss://")):
+        raise SystemExit("VOICE must be parrot, clip, or an address that starts with ws:// or wss://.")
+    return lambda: ServiceVoice(choice, greeting=clip)
+
+
 async def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("telethon").setLevel(logging.WARNING)
     # .env and the session file are a login to the account: only their owner may read them.
     os.umask(0o077)
     config = settings()
-    clip_path = config.get("CLIP")
-    clip = load_clip(clip_path) if clip_path else chime()
+    voice = await pick_voice(config)
 
     client = TelegramClient(str(HERE / "mira"), int(config["TELEGRAM_API_ID"]), config["TELEGRAM_API_HASH"])
     await client.start()  # Asks for the number and the code the first time.
@@ -109,7 +125,7 @@ async def main():
     line = Line(
         calls,
         allowed=await user_ids(client, config["ALLOWED_CALLERS"]),
-        clip=silence(0.5) + clip,
+        voice=voice,
         recordings=HERE / "recordings",
         max_seconds=int(config.get("MAX_CALL_SECONDS") or 60),
     )

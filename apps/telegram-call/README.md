@@ -1,10 +1,12 @@
 # Telegram call
 
 Answers a real Telegram voice call. Someone on the allow list rings the
-account from Telegram's own call screen; it picks up, plays them a clip,
-records what they say, and hangs up. This is the proof that a persona can be
-reached this way, before a voice model takes the clip's place. It is not built
-on the Nuance API, and it is Python, because the calling library is.
+account from Telegram's own call screen; it picks up, plays a chime, and hands
+the call to a voice, with live sound both ways. It stops talking when the
+caller speaks over it, and it records the caller. For now the voice is a
+stand-in that says back what you said, until a real voice service is
+connected. It is not built on the Nuance API, and it is Python, because the
+calling library is.
 
 Bots can't place or answer calls, so this signs in as a Telegram **user**
 account through an unofficial client. Use an account made for it, never your
@@ -33,8 +35,9 @@ number (not a VoIP one), and your usual Telegram account to call from.
    else), who may call, the account's number, and the code Telegram sends it. Type them only into that window.
    The answers are kept in `.env` and the login in `mira.session`. Both are
    private: anyone with the session file is signed in to the account.
-4. When it prints `Ready`, call the account from your phone. You should hear a
-   chime. Say something, then hang up.
+4. When it prints `Ready`, call the account from your usual one. You should
+   hear a chime. Say a sentence and wait: it says it back. Talk over it, and it
+   stops.
 5. Listen to the newest file in `recordings/`. Tell anyone who calls that they
    are being recorded.
 
@@ -46,15 +49,21 @@ Read from `.env` or the environment. `.env.example` lists them.
 | --- | --- | --- |
 | `TELEGRAM_API_ID`, `TELEGRAM_API_HASH` | yes | From my.telegram.org. |
 | `ALLOWED_CALLERS` | yes | Usernames or numeric user ids, comma-separated. Everyone else is declined. |
-| `CLIP` | no | An audio file to play, in any format ffmpeg reads. Defaults to a chime. |
+| `VOICE` | no | What answers: `parrot` (the default) says back what it heard, `clip` only plays the clip, a `ws://` address is a voice service. |
+| `CLIP` | no | An audio file to play as the call connects, in any format ffmpeg reads. Defaults to a chime. |
 | `MAX_CALL_SECONDS` | no | The longest a call may last. Defaults to 60. |
 
 ## How it is built
 
-- `line.py` runs the call: one at a time, allowed callers only. Audio goes in
-  and out as raw frames, so a voice model can replace the clip in `_play` and
-  listen in `_on_frames`.
-- `audio.py` is the sound: 16-bit mono PCM at 48 kHz, in 10 ms frames.
+- `line.py` runs the call: one at a time, allowed callers only.
+- `voice.py` is what a voice gets: an ear that gives the caller's sound in
+  10 ms frames, and a mouth that lets sound out only as fast as it is heard,
+  so it can stop at once. `SpeechDetector` tells when the caller speaks.
+- `voice_service.py` is a voice in another program, over a WebSocket. It is the
+  one file that knows that program's messages, so it is the one to change when
+  the real service is connected.
+- `stand_in.py` is a service with no model, for trying all of it.
+- `audio.py` is the sound: 16-bit mono PCM at 48 kHz, and changing its rate.
 - `main.py` signs in and waits.
 
 It uses [py-tgcalls](https://github.com/pytgcalls/pytgcalls) (LGPL-3.0) for
@@ -65,9 +74,11 @@ the call and [Telethon](https://docs.telethon.dev) for the account.
 ```bash
 .venv/bin/python test/test_settings.py
 .venv/bin/python test/test_line.py
+.venv/bin/python test/test_voice.py
 ```
 
-The first checks the setup questions. The second places real encrypted calls
-between two lines on one machine, with only Telegram's servers faked. It
-takes about 30 seconds, most of it waiting for a dropped connection to be noticed. It can't show that Telegram accepts
-the account or that a phone hears the clip; only a live call does.
+The last two place real encrypted calls between two lines on one machine,
+with only Telegram's servers faked. `test_line.py` takes about 30 seconds,
+most of it waiting for a dropped connection to be noticed. They can't show
+that Telegram accepts the account or how a phone call sounds; only a live call
+does.

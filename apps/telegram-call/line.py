@@ -1,8 +1,7 @@
-"""The line: answers an allowed caller, plays them a clip, records them, hangs up.
+"""The line: answers an allowed caller, puts a voice on the call, records them, hangs up.
 
-Audio goes both ways as raw frames, not files, because a voice model will take
-the clip's place: `_play` is where its speech goes out and `_on_frames` is
-where the caller's speech comes in.
+It knows Telegram and nothing of what is said: the talking is a `Voice`
+(`voice.py`), given the caller's sound and a mouth to speak through.
 """
 import asyncio
 import logging
@@ -23,7 +22,8 @@ from pytgcalls.types import (
 )
 from pytgcalls.types.raw import AudioParameters
 
-from audio import FRAME_SECONDS, RATE, frames, open_recording
+from audio import RATE, open_recording
+from voice import Ear, Mouth
 
 log = logging.getLogger("line")
 MONO = AudioParameters(RATE, 1)
@@ -37,6 +37,7 @@ class Call:
         self.path = path
         self.recording = None
         self.heard_bytes = 0
+        self.ear = Ear()
         self.ended = asyncio.Event()
 
 
@@ -44,14 +45,16 @@ class Line:
     """Answers one call at a time.
 
     `allowed` is the set of user ids that may call; anyone else is declined.
-    A call ends when the caller hangs up, after `max_seconds`, or when the
-    library gives up on a lost connection, which takes it about 20 seconds.
+    `voice` makes a new `Voice` for each call.
+    A call ends when the caller hangs up, after `max_seconds`, when the voice
+    stops, or when the library gives up on a lost connection, which takes it
+    about 20 seconds.
     """
 
-    def __init__(self, calls, *, allowed, clip, recordings, max_seconds=60):
+    def __init__(self, calls, *, allowed, voice, recordings, max_seconds=60):
         self.calls = calls
         self.allowed = frozenset(allowed)
-        self.clip = clip
+        self.make_voice = voice
         self.recordings = Path(recordings)
         self.max_seconds = max_seconds
         self.current = None
@@ -89,10 +92,16 @@ class Line:
         for frame in update.frames:
             call.recording.writeframes(frame.frame)
             call.heard_bytes += len(frame.frame)
+            call.ear.hear(frame.frame)
 
     async def _answer(self, call):
-        player = None
+        voice, talking = self.make_voice(), []
         try:
+            try:
+                await voice.open()
+            except Exception as error:
+                log.error("declined %s: the voice is not ready (%s)", call.caller, error)
+                return
             log.info("answering %s", call.caller)
             self.recordings.mkdir(parents=True, exist_ok=True)
             call.recording = open_recording(call.path)
@@ -101,7 +110,8 @@ class Line:
                 return
             log.info("connected to %s", call.caller)
             started = time.monotonic()
-            player = asyncio.create_task(self._play(call))
+            mouth = Mouth(lambda frame: self.calls.send_frame(call.caller, Device.MICROPHONE, frame))
+            talking = [asyncio.create_task(mouth.run()), asyncio.create_task(voice.run(call.ear, mouth))]
             while not call.ended.is_set():
                 if time.monotonic() - started > self.max_seconds:
                     log.info("hanging up: the call reached %s seconds", self.max_seconds)
@@ -109,18 +119,23 @@ class Line:
                 if call.caller not in await self.calls.calls:
                     log.warning("the connection to %s was lost", call.caller)
                     break
+                if any(task.done() for task in talking):
+                    break
                 await asyncio.sleep(0.1)
         except Exception:
             log.exception("the call with %s failed", call.caller)
         finally:
-            if player:
-                player.cancel()
-                await asyncio.gather(player, return_exceptions=True)
             await self._hang_up(call.caller)  # Does nothing if they already left.
+            for task in talking:
+                task.cancel()
+            for result in await asyncio.gather(*talking, return_exceptions=True):
+                if isinstance(result, Exception) and not isinstance(result, NotInCallError):
+                    log.error("the voice stopped: %r", result)
+            await asyncio.gather(voice.close(), return_exceptions=True)
             if call.recording:
                 call.recording.close()
+                log.info("call over: %.1f s from the caller in %s", call.heard_bytes / (RATE * 2), call.path)
             self.current = None
-            log.info("call over: %.1f s from the caller in %s", call.heard_bytes / (RATE * 2), call.path)
 
     async def _connect(self, call):
         """Accept the call. False if it ended first, which the library alone would wait out."""
@@ -140,20 +155,6 @@ class Line:
             return False
         await accepting
         return True
-
-    async def _play(self, call):
-        """Send the clip at the speed it is heard: one frame every 10 ms by the clock."""
-        try:
-            due = time.monotonic()
-            for frame in frames(self.clip):
-                await self.calls.send_frame(call.caller, Device.MICROPHONE, frame)
-                due += FRAME_SECONDS
-                await asyncio.sleep(max(0, due - time.monotonic()))
-            log.info("clip played")
-        except NotInCallError:
-            pass  # They hung up during the clip.
-        except Exception:
-            log.exception("the clip stopped early")
 
     async def _hang_up(self, caller):
         try:
