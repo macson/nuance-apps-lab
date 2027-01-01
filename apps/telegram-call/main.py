@@ -9,6 +9,7 @@ from pytgcalls import PyTgCalls
 from telethon import events
 from telethon.tl import types
 
+import carry_over
 import stand_in
 from accounts import set_up
 from audio import chime, load_clip, silence
@@ -136,6 +137,7 @@ async def main(private=None):
     private = set() if private is None else private
     # .env and the session file are a login to the account: only their owner may read them.
     os.umask(0o077)
+    carry_over.offer(HERE)
     settings = Settings()
     settings.complete()
     voice = await pick_voice(settings)

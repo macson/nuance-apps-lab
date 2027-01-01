@@ -67,6 +67,7 @@ Read from `.env` or the environment. `.env.example` lists them.
 - `stand_in.py` is a service with no model, for trying all of it.
 - `audio.py` is the sound: 16-bit mono PCM at 48 kHz, and changing its rate.
 - `accounts.py` signs in and settles who may call.
+- `carry_over.py` offers the sign-in of an earlier copy to a new one.
 - `main.py` puts it together and waits for calls. `start.py` starts it, explains errors in plain
   words, and keeps `log.txt`, which leaves out keys, codes, names and numbers.
 
@@ -79,6 +80,7 @@ the call and [Telethon](https://docs.telethon.dev) for the account.
 .venv/bin/python test/test_start.py
 .venv/bin/python test/test_settings.py
 .venv/bin/python test/test_accounts.py
+.venv/bin/python test/test_carry_over.py
 .venv/bin/python test/test_line.py
 .venv/bin/python test/test_voice.py
 ```
