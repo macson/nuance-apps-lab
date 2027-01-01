@@ -2,7 +2,6 @@
 import asyncio
 import logging
 import os
-import signal
 from pathlib import Path
 
 from pytgcalls import PyTgCalls
@@ -12,52 +11,73 @@ from audio import chime, load_clip, silence
 from line import Line
 
 HERE = Path(__file__).resolve().parent
+SETTINGS = HERE / ".env"
+QUESTIONS = {
+    "TELEGRAM_API_ID": "API id, from https://my.telegram.org: ",
+    "TELEGRAM_API_HASH": "API hash, from the same page: ",
+    "ALLOWED_CALLERS": "Who may call it? Your own Telegram @username: ",
+}
 
 
-def need(name):
-    value = os.environ.get(name, "").strip()
-    if not value:
-        raise SystemExit(f"{name} is not set. Copy .env.example to .env and fill it in.")
-    return value
+def settings():
+    """The environment, then .env; what is still missing is asked for and kept in .env."""
+    found = {}
+    if SETTINGS.exists():
+        for text in SETTINGS.read_text(encoding="utf-8-sig").splitlines():
+            name, equals, value = text.partition("=")
+            if equals and not name.lstrip().startswith("#"):
+                found[name.strip()] = value.strip().strip("\"'")
+    found.update({name: value for name, value in os.environ.items() if value.strip()})
+    for name, question in QUESTIONS.items():
+        while not found.get(name) or (name == "TELEGRAM_API_ID" and not found[name].isdigit()):
+            found[name] = input(question).strip()
+            with SETTINGS.open("a", encoding="utf-8") as out:
+                out.write(f"\n{name}={found[name]}\n")
+    return found
 
 
 async def user_ids(client, names):
     ids = set()
     for name in filter(None, (one.strip() for one in names.split(","))):
-        ids.add(int(name) if name.isdigit() else await client.get_peer_id(name))
+        try:
+            ids.add(int(name) if name.isdigit() else await client.get_peer_id(name))
+        except Exception as error:
+            raise SystemExit(f"Telegram could not find {name} ({error}). Correct ALLOWED_CALLERS in {SETTINGS} and start again.")
     return ids
 
 
 async def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
     logging.getLogger("telethon").setLevel(logging.WARNING)
-    api_id, api_hash, callers = int(need("TELEGRAM_API_ID")), need("TELEGRAM_API_HASH"), need("ALLOWED_CALLERS")
-    clip_path = os.environ.get("CLIP", "").strip()
+    # .env and the session file are a login to the account: only their owner may read them.
+    os.umask(0o077)
+    config = settings()
+    clip_path = config.get("CLIP")
     clip = load_clip(clip_path) if clip_path else chime()
 
-    # The session file is a full login to the account: only its owner may read it.
-    os.umask(0o077)
-    client = TelegramClient(str(HERE / "mira"), api_id, api_hash)
+    client = TelegramClient(str(HERE / "mira"), int(config["TELEGRAM_API_ID"]), config["TELEGRAM_API_HASH"])
     await client.start()  # Asks for the number and the code the first time.
     calls = PyTgCalls(client)
     line = Line(
         calls,
-        allowed=await user_ids(client, callers),
+        allowed=await user_ids(client, config["ALLOWED_CALLERS"]),
         clip=silence(0.5) + clip,
         recordings=HERE / "recordings",
-        max_seconds=int(os.environ.get("MAX_CALL_SECONDS") or 60),
+        max_seconds=int(config.get("MAX_CALL_SECONDS") or 60),
     )
     await calls.start()
     me = await client.get_me()
     print(f"Ready. Call {'@' + me.username if me.username else me.first_name} on Telegram. Ctrl+C stops.")
 
-    stop = asyncio.Event()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
-    await stop.wait()
-    await line.close()
-    await client.disconnect()
+    try:
+        await asyncio.Event().wait()  # Until Ctrl+C.
+    finally:
+        await line.close()
+        await client.disconnect()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("Stopped.")

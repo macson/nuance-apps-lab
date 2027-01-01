@@ -12,31 +12,34 @@ own: Telegram may limit or ban accounts it thinks are automated.
 
 ## Run it
 
-You need Python 3.10 or later, a second Telegram account with its own phone
-number (not a VoIP one), and the Telegram app on another phone to call from.
+You need Python 3.10 or later, a spare Telegram account with its own phone
+number (not a VoIP one), and your usual Telegram account to call from.
 
-1. Sign in to <https://my.telegram.org> with the second account's number, open
+1. Sign in to <https://my.telegram.org> with the spare account's number, open
    **API development tools**, and create an app to get an API id and hash.
 2. In that account's Telegram settings, under **Privacy and Security > Calls**,
    allow calls from the people who will test it.
-3. Set it up and start it:
+3. Start it. On Windows, install [Python](https://www.python.org/downloads/)
+   and double-click `start.bat`. On Linux or a Mac:
 
    ```bash
    cd apps/telegram-call
    python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-   cp .env.example .env     # the API id and hash, and who may call
-   set -a && . ./.env && set +a && .venv/bin/python main.py
+   .venv/bin/python main.py
    ```
 
-   The first run asks for the number and the code Telegram sends. After that
-   it signs in by itself from `mira.session`. That file is a full login to the
-   account: keep it private, and never commit it.
+   The first run asks for the API id and hash, who may call, the account's
+   number, and the code Telegram sends it. Type them only into that window.
+   The answers are kept in `.env` and the login in `mira.session`. Both are
+   private: anyone with the session file is signed in to the account.
 4. When it prints `Ready`, call the account from your phone. You should hear a
    chime. Say something, then hang up.
 5. Listen to the newest file in `recordings/`. Tell anyone who calls that they
    are being recorded.
 
 ## Environment
+
+Read from `.env` or the environment. `.env.example` lists them.
 
 | Variable | Required | What it is |
 | --- | --- | --- |
