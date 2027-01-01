@@ -1,12 +1,14 @@
 """Signs in to the Telegram account and answers its calls until Ctrl+C."""
 import asyncio
+import getpass
 import logging
 import os
 import re
 from pathlib import Path
 
 from pytgcalls import PyTgCalls
-from telethon import TelegramClient
+from telethon import TelegramClient, events
+from telethon.tl import types
 
 import stand_in
 from audio import chime, load_clip, silence
@@ -14,6 +16,7 @@ from line import Line
 from voice import ClipVoice
 from voice_service import ServiceVoice
 
+log = logging.getLogger("main")
 HERE = Path(__file__).resolve().parent
 SETTINGS = HERE / ".env"
 QUESTIONS = {
@@ -111,37 +114,76 @@ async def pick_voice(config):
     return lambda: ServiceVoice(choice, greeting=clip)
 
 
-async def main():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s: %(message)s")
-    logging.getLogger("telethon").setLevel(logging.WARNING)
+def ask(question, answer=input):
+    """Ask again until something is typed."""
+    while True:
+        typed = answer(question).strip()
+        if typed:
+            return typed
+
+
+async def watch(line, account, seconds=45):
+    """Says what to check when no call arrives."""
+    await asyncio.sleep(seconds)
+    if not line.rings:
+        log.info("still waiting: no call has reached this account yet")
+        print(
+            f"No call yet. Check that you are calling {account}, from the account you named,\n"
+            "with a voice call, and that its Privacy and Security > Calls setting lets you call it."
+        )
+
+
+async def main(private=None):
+    """`private` collects words that must stay out of a log."""
+    private = set() if private is None else private
     # .env and the session file are a login to the account: only their owner may read them.
     os.umask(0o077)
     config = settings()
+    private.update(name.strip().lstrip("@") for name in config["ALLOWED_CALLERS"].split(",") if name.strip().lstrip("@"))
     voice = await pick_voice(config)
 
     client = TelegramClient(str(HERE / "mira"), int(config["TELEGRAM_API_ID"]), config["TELEGRAM_API_HASH"])
-    await client.start()  # Asks for the number and the code the first time.
+    log.info("connecting to Telegram")
+    await client.start(
+        phone=lambda: ask("The SPARE account's phone number, with country code (such as +65...): "),
+        code_callback=lambda: ask("The login code Telegram just sent to the spare account: "),
+        password=lambda: ask("Its two-step password (nothing shows while you type): ", getpass.getpass),
+    )
+    me = await client.get_me()
+    private.update(filter(None, (me.username, me.first_name, me.last_name)))
+    log.info("signed in")
+    allowed = await user_ids(client, config["ALLOWED_CALLERS"])
+    if me.id in allowed:
+        raise SystemExit(
+            f"ALLOWED_CALLERS names the account this is signed in to. It must name the account you call FROM. Correct it in {SETTINGS} and start again."
+        )
+
+    @client.on(events.Raw(types.UpdatePhoneCall))
+    async def note(update):
+        call = update.phone_call
+        if isinstance(call, types.PhoneCallDiscarded):
+            reason = type(call.reason).__name__.removeprefix("PhoneCallDiscardReason")
+            log.info("Telegram says the call is over: %s, %s s", reason, call.duration)
+
     calls = PyTgCalls(client)
     line = Line(
         calls,
-        allowed=await user_ids(client, config["ALLOWED_CALLERS"]),
+        allowed=allowed,
         voice=voice,
         recordings=HERE / "recordings",
-        max_seconds=int(config.get("MAX_CALL_SECONDS") or 60),
+        max_seconds=int(config.get("MAX_CALL_SECONDS") or 600),
     )
     await calls.start()
-    me = await client.get_me()
-    print(f"Ready. Call {'@' + me.username if me.username else me.first_name} on Telegram. Ctrl+C stops.")
+    account = "@" + me.username if me.username else me.first_name
+    log.info("ready")
+    print(f"\nREADY. Leave this window open and call {account} on Telegram now. Ctrl+C stops.\n")
+    watching = asyncio.create_task(watch(line, account))
 
     try:
         await asyncio.Event().wait()  # Until Ctrl+C.
     finally:
+        watching.cancel()
         await line.close()
         await client.disconnect()
 
 
-if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        print("Stopped.")

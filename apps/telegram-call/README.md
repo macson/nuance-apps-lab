@@ -27,7 +27,7 @@ number (not a VoIP one), and your usual Telegram account to call from.
    ```bash
    cd apps/telegram-call
    python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-   .venv/bin/python main.py
+   .venv/bin/python start.py
    ```
 
    The first run asks for the API id and hash (or the path of another
@@ -51,7 +51,7 @@ Read from `.env` or the environment. `.env.example` lists them.
 | `ALLOWED_CALLERS` | yes | Usernames or numeric user ids, comma-separated. Everyone else is declined. |
 | `VOICE` | no | What answers: `parrot` (the default) says back what it heard, `clip` only plays the clip, a `ws://` address is a voice service. |
 | `CLIP` | no | An audio file to play as the call connects, in any format ffmpeg reads. Defaults to a chime. |
-| `MAX_CALL_SECONDS` | no | The longest a call may last. Defaults to 60. |
+| `MAX_CALL_SECONDS` | no | The longest a call may last. Defaults to 600. |
 
 ## How it is built
 
@@ -64,7 +64,8 @@ Read from `.env` or the environment. `.env.example` lists them.
   the real service is connected.
 - `stand_in.py` is a service with no model, for trying all of it.
 - `audio.py` is the sound: 16-bit mono PCM at 48 kHz, and changing its rate.
-- `main.py` signs in and waits.
+- `main.py` signs in and waits. `start.py` starts it, explains errors in plain
+  words, and keeps `log.txt`, which leaves out keys, codes, names and numbers.
 
 It uses [py-tgcalls](https://github.com/pytgcalls/pytgcalls) (LGPL-3.0) for
 the call and [Telethon](https://docs.telethon.dev) for the account.
@@ -72,6 +73,7 @@ the call and [Telethon](https://docs.telethon.dev) for the account.
 ## Checks
 
 ```bash
+.venv/bin/python test/test_start.py
 .venv/bin/python test/test_settings.py
 .venv/bin/python test/test_line.py
 .venv/bin/python test/test_voice.py

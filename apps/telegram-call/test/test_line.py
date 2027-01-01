@@ -20,10 +20,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from pytgcalls import PyTgCalls, filters  # noqa: E402
 from pytgcalls.exceptions import CallDeclined  # noqa: E402
-from pytgcalls.types import ChatUpdate, Device, Direction, ExternalMedia, MediaStream, RawCallUpdate, RecordStream  # noqa: E402
-from pytgcalls.types.calls import CallProtocol  # noqa: E402
+from pytgcalls.mtproto.telethon_client import TelethonClient  # noqa: E402
+from pytgcalls.types import Device, Direction, ExternalMedia, MediaStream, RecordStream  # noqa: E402
 from telethon import TelegramClient  # noqa: E402
+from telethon.errors import CallAlreadyDeclinedError  # noqa: E402
 from telethon.sessions import MemorySession  # noqa: E402
+from telethon.tl import functions, types as tl  # noqa: E402
 
 from audio import FRAME_SECONDS, RATE, frames, tone  # noqa: E402
 from line import MONO, Line  # noqa: E402
@@ -42,74 +44,75 @@ PRIME = bytes.fromhex(
 
 
 class Exchange:
-    """Telegram's part of a call: passes each side's messages to the other."""
+    """Telegram's servers, for calls: answers each side's requests and sends the other its updates.
+
+    It takes and gives Telegram's own message types, so the library's whole
+    path from an update to a connected call is the one a live call uses.
+    """
 
     def __init__(self):
-        self.phones = {}
-        self.pairs = {}
+        self.clients = {}
+        self.pairs = {}  # call id: (who rang, who was rung, what the ringer's phone can do)
+        self.asked = []  # The name of every request, in order.
+        self.tasks = set()
 
-    def deliver(self, to, sender, status, **rest):
-        return self.phones[to].handler(RawCallUpdate(sender, status, **rest))
+    def tell(self, who, update):
+        for _builder, handler in self.clients[who]._event_builders:
+            task = asyncio.ensure_future(handler(update))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
 
-
-class Phone:
-    """What PyTgCalls asks of a signed-in Telegram client."""
-
-    package_name = "telethon"
-    is_connected = True
-    no_updates = False
-
-    def __init__(self, exchange, me):
-        self.exchange, self.me = exchange, me
-        exchange.phones[me] = self
-
-    def add_handler(self, handler):
-        self.handler = handler
-
-    async def get_id(self):
-        return self.me
-
-    async def resolve_peer(self, peer):
-        return peer
-
-    def set_in_call(self, *_):
-        pass
-
-    async def get_dhc(self):
-        return SimpleNamespace(g=2, p=PRIME, random=os.urandom(256))
-
-    def _later(self, work):
-        self.task = asyncio.ensure_future(work)
-
-    def _protocol(self, protocol):
-        return CallProtocol(protocol.library_versions, True, [], False, None)
-
-    async def request_call(self, to, g_a_hash, protocol, _video):
-        self.exchange.pairs[self.me], self.exchange.pairs[to] = to, self.me
-        self._later(self.exchange.deliver(to, self.me, RawCallUpdate.Type.REQUESTED, g_a_or_b=g_a_hash, protocol=self._protocol(protocol)))
-
-    async def accept_call(self, to, g_b, protocol):
-        self._later(self.exchange.deliver(to, self.me, RawCallUpdate.Type.ACCEPTED, g_a_or_b=g_b, protocol=self._protocol(protocol)))
-
-    async def confirm_call(self, to, g_a, fingerprint, protocol):
-        ours = self._protocol(protocol)
-        self._later(self.exchange.deliver(to, self.me, RawCallUpdate.Type.CONFIRMED, g_a_or_b=g_a, protocol=ours, fingerprint=fingerprint))
-        return ours
-
-    async def send_signaling(self, to, data):
-        await self.exchange.deliver(to, self.me, RawCallUpdate.Type.SIGNALING_DATA, signaling_data=data)
-
-    async def discard_call(self, to, _missed):
-        if self.exchange.pairs.pop(self.me, None) is None:
-            return
-        self.exchange.pairs.pop(to, None)
-        for phone, other in ((self, to), (self.exchange.phones[to], self.me)):
-            self.exchange_task = asyncio.ensure_future(phone.handler(ChatUpdate(other, ChatUpdate.Status.DISCARDED_CALL)))
+    async def answer(self, me, request):
+        kind = type(request).__name__
+        self.asked.append(kind)
+        if kind == "GetDhConfigRequest":
+            return tl.messages.DhConfig(g=2, p=PRIME, version=1, random=os.urandom(256))
+        if kind == "RequestCallRequest":
+            to = request.user_id.user_id
+            call = len(self.asked)
+            self.pairs[call] = (me, to)
+            common = dict(id=call, access_hash=7, date=None, admin_id=me, participant_id=to, protocol=request.protocol)
+            self.tell(to, tl.UpdatePhoneCall(tl.PhoneCallRequested(g_a_hash=request.g_a_hash, **common)))
+            return SimpleNamespace(phone_call=tl.PhoneCallWaiting(**common))
+        call = request.peer.id
+        if call not in self.pairs:
+            raise CallAlreadyDeclinedError(request)
+        ringer, rung = self.pairs[call]
+        other = rung if me == ringer else ringer
+        common = dict(id=call, access_hash=7, date=None, admin_id=ringer, participant_id=rung)
+        if kind == "AcceptCallRequest":
+            self.tell(ringer, tl.UpdatePhoneCall(tl.PhoneCallAccepted(g_b=request.g_b, protocol=request.protocol, **common)))
+        elif kind == "ConfirmCallRequest":
+            ready = tl.PhoneCall(
+                g_a_or_b=request.g_a, key_fingerprint=request.key_fingerprint, protocol=request.protocol,
+                connections=[], start_date=None, p2p_allowed=True, **common,
+            )
+            self.tell(rung, tl.UpdatePhoneCall(ready))
+            return SimpleNamespace(phone_call=ready)
+        elif kind == "SendSignalingDataRequest":
+            self.tell(other, tl.UpdatePhoneCallSignalingData(phone_call_id=call, data=request.data))
+        elif kind == "DiscardCallRequest":
+            del self.pairs[call]
+            for who in (ringer, rung):
+                self.tell(who, tl.UpdatePhoneCall(tl.PhoneCallDiscarded(id=call, reason=request.reason)))
 
 
 async def phone(exchange, me):
-    calls = PyTgCalls(TelegramClient(MemorySession(), 1, "fake"))
-    calls._app = Phone(exchange, me)
+    """A signed-in Telegram client, but for the network."""
+    client = TelegramClient(MemorySession(), 1, "fake")
+
+    async def itself():
+        return SimpleNamespace(id=me)
+
+    async def peer(who):
+        return tl.InputPeerUser(who, 7)
+
+    client.is_connected = lambda: True
+    client.get_me = itself
+    client.get_input_entity = peer
+    client._call = lambda _sender, request, **_: exchange.answer(me, request)
+    exchange.clients[me] = client
+    calls = PyTgCalls(client)
     await calls.start()
     return calls
 
@@ -207,19 +210,21 @@ class LineTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_caller_who_gives_up_while_it_connects_frees_the_line(self):
         line = self.line()
-        caller = Phone(self.exchange, BOSS)
-        caller.add_handler(lambda _update: asyncio.sleep(0))  # Rings, and never completes the key exchange.
-        await caller.request_call(MIRA, bytes(32), self.mira._binding.get_protocol(), False)
+        # Rings, and never completes the key exchange.
+        self.exchange.clients[BOSS] = SimpleNamespace(_event_builders=[])
+        ours = TelethonClient.parse_protocol(self.mira._binding.get_protocol())
+        ring = functions.phone.RequestCallRequest(user_id=tl.InputUser(MIRA, 7), g_a_hash=bytes(32), protocol=ours)
+        call = (await self.exchange.answer(BOSS, ring)).phone_call
         await until(lambda: line.current is not None, 2)
         await asyncio.sleep(0.3)
         self.assertIsNotNone(line.current)
-        await caller.discard_call(MIRA, False)
+        hang_up = functions.phone.DiscardCallRequest(tl.InputPhoneCall(call.id, 7), 0, tl.PhoneCallDiscardReasonHangup(), 0)
+        await self.exchange.answer(BOSS, hang_up)
         await until(lambda: line.current is None, 2)
 
     async def test_a_lost_connection_frees_the_line(self):
         line = self.line()
         calls, _heard = await self.ring(BOSS)
-        calls._app.discard_call = lambda *_: asyncio.sleep(0)  # Vanishes: Telegram is never told.
         await calls._binding.stop(MIRA)
         await until(lambda: line.current is None, 40)
 

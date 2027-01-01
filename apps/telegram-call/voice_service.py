@@ -60,7 +60,7 @@ class ServiceVoice(Voice):
             done, _ = await asyncio.wait({listening, speaking}, return_when=asyncio.FIRST_COMPLETED)
             for one in done:
                 one.result()
-            log.warning("the voice service closed the connection")
+            log.warning("the voice service closed the connection (code %s)", self.socket.close_code)
         finally:
             listening.cancel()
             speaking.cancel()
@@ -73,9 +73,10 @@ class ServiceVoice(Voice):
             change = self.detect(frame, mira_talking=talking)
             if change == "start" and talking:
                 self.playing = self.replying = False
-                log.info("interrupted, with %.1f s unsaid", mouth.hush())
+                log.info("the caller spoke over it: stopped, with %.1f s unsaid", mouth.hush())
                 await self.socket.send_json({"type": "interrupt"})
             if change:
+                log.info("the caller %s speaking", "started" if change == "start" else "stopped")
                 await self.socket.send_json({"type": f"speech.{change}"})
             await self.socket.send_bytes(resample(frame))
 
@@ -92,6 +93,7 @@ class ServiceVoice(Voice):
                     await self.socket.send_json({"type": "interrupt"})
                 elif kind == "reply.start":
                     self.playing = self.replying = True
+                    log.info("replying")
                     resample = Resampler(FROM_SERVICE_RATE, RATE)
                 elif kind == "reply.end":
                     self.replying = False

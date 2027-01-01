@@ -1,0 +1,92 @@
+"""Starts `main.py`, says in plain words what went wrong, and keeps a log that is safe to send.
+
+Everything in `log.txt` passes through `Safe`, which takes out the keys,
+phone numbers, codes, ids and names.
+"""
+import asyncio
+import logging
+import platform
+import re
+import sys
+from pathlib import Path
+
+VERSION = "4 (1 January 2027)"
+LOG = Path(__file__).resolve().parent / "log.txt"
+
+
+class Safe(logging.Formatter):
+    """A log line without anything private in it."""
+
+    private = set()  # Exact words to hide, such as the names in ALLOWED_CALLERS.
+
+    def format(self, record):
+        text = super().format(record)
+        for word in sorted(self.private, key=len, reverse=True):
+            text = re.sub(re.escape(word), "[name]", text, flags=re.IGNORECASE)
+        text = re.sub(r"\b[0-9a-fA-F]{24,}\b", "[key]", text)
+        text = re.sub(r"(?<![\w.])@\w+", "[name]", text)
+        text = re.sub(r"\+?\d(?:[\s()-]?\d){4,}", "[number]", text)
+        return f"{self.formatTime(record)} {text}"
+
+
+def explain(error):
+    """What to do about it, in plain words, or None when we can't tell."""
+    kind, text = type(error).__name__, str(error)
+    if isinstance(error, ImportError):
+        if "DLL" in text:
+            return (
+                "Windows is missing a part the calling library needs. Install it from\n"
+                "https://aka.ms/vs/17/release/vc_redist.x64.exe and start again."
+            )
+        return "Setup is incomplete. Delete the .venv folder next to start.bat and start again."
+    if "ApiIdInvalid" in kind:
+        return "Telegram says the API id and hash don't match. Delete the .env file in this folder, start again, and enter them again."
+    if kind in ("PhoneNumberBannedError", "UserDeactivatedBanError", "UserDeactivatedError"):
+        return "Telegram has banned or closed this account, so it can't be used."
+    if "AuthKey" in kind or "SessionRevoked" in kind:
+        return "Telegram signed this test out. Delete mira.session in this folder and start again to sign in."
+    if "FloodWait" in kind:
+        return f"Telegram asks you to wait {getattr(error, 'seconds', 0) // 60 + 1} minutes before trying to sign in again."
+    if "PhoneNumber" in kind:
+        return "Telegram didn't accept that phone number. Use the spare account's number with its country code, such as +65..."
+    if "PhoneCode" in kind or "PasswordHash" in kind or "Too many" in text or "consecutive sign-in" in text:
+        return "The login code or password was wrong too many times. Start again and ask for a new one."
+    if kind == "OperationalError" and "locked" in text:
+        return "The test is already running in another window. Close that one first."
+    if isinstance(error, (ConnectionError, TimeoutError, OSError)):
+        return "Could not reach Telegram. Check your internet connection, and turn off any VPN or firewall that blocks it."
+    return None
+
+
+def main():
+    file = logging.FileHandler(LOG, encoding="utf-8")
+    file.setFormatter(Safe("%(levelname)s %(name)s: %(message)s"))
+    screen = logging.StreamHandler()
+    screen.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
+    screen.addFilter(lambda record: record.name != "start")
+    logging.basicConfig(level=logging.INFO, handlers=[file, screen])
+    for noisy in ("telethon", "aiohttp", "asyncio"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+    log = logging.getLogger("start")
+    print(f"Telegram call test, version {VERSION}")
+    log.info("version %s", VERSION)
+    log.info("Python %s on %s %s", platform.python_version(), platform.platform(), platform.machine())
+    try:
+        import main as app
+
+        asyncio.run(app.main(private=Safe.private))
+    except (KeyboardInterrupt, EOFError):
+        print("\nStopped.")
+    except SystemExit as stop:
+        log.error("stopped: %s", stop)
+        print(f"\nPROBLEM: {stop}")
+    except BaseException as error:
+        log.exception("stopped by an error")
+        print(f"\nPROBLEM: {explain(error) or f'something unexpected went wrong ({type(error).__name__}).'}")
+        print("If that doesn't help, send the file log.txt from this folder. Keys, codes, names and phone numbers are left out of it.")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
