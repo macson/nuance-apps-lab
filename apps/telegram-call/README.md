@@ -28,8 +28,9 @@ number (not a VoIP one), and your usual Telegram account to call from.
    .venv/bin/python main.py
    ```
 
-   The first run asks for the API id and hash, who may call, the account's
-   number, and the code Telegram sends it. Type them only into that window.
+   The first run asks for the API id and hash (or the path of another
+   project's `.env` that has them; it takes those two values and nothing
+   else), who may call, the account's number, and the code Telegram sends it. Type them only into that window.
    The answers are kept in `.env` and the login in `mira.session`. Both are
    private: anyone with the session file is signed in to the account.
 4. When it prints `Ready`, call the account from your phone. You should hear a
@@ -62,10 +63,11 @@ the call and [Telethon](https://docs.telethon.dev) for the account.
 ## Checks
 
 ```bash
+.venv/bin/python test/test_settings.py
 .venv/bin/python test/test_line.py
 ```
 
-The tests place real encrypted calls between two lines on one machine, with
-only Telegram's servers faked. They take about 30 seconds, most of it waiting
-for a dropped connection to be noticed. They can't show that Telegram accepts
+The first checks the setup questions. The second places real encrypted calls
+between two lines on one machine, with only Telegram's servers faked. It
+takes about 30 seconds, most of it waiting for a dropped connection to be noticed. It can't show that Telegram accepts
 the account or that a phone hears the clip; only a live call does.
