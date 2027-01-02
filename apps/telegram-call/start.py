@@ -16,7 +16,7 @@ from pathlib import Path
 
 import library_log
 
-VERSION = "10 (2 January 2027)"
+VERSION = "11 (2 January 2027)"
 NEEDS_A_PERSON = 2  # Exit code; start.sh tells the service not to try again after it.
 LOG = Path(__file__).resolve().parent / "log.txt"
 

@@ -56,6 +56,7 @@ Read from `.env` or the environment. `.env.example` lists them.
 | `ALLOWED_CALLERS` | asked for | Usernames or numeric user ids, comma-separated. Everyone else is declined. |
 | `VOICE` | no | What answers: `test` (the default for now) plays 30 s of unbroken sound, 5 s of silence, then a beep a second, to find where sound is lost. `parrot` says back what it heard, `clip` only plays the clip, a `ws://` address is a voice service. |
 | `CLIP` | no | An audio file to play as the call connects, in any format ffmpeg reads. Defaults to a chime. |
+| `QUIET_PHONES` | no | Set to 1 to stop the account's calls from also ringing on phones it is signed in on. |
 | `MAX_CALL_SECONDS` | no | The longest a call may last. Defaults to 600. |
 
 ## How it is built

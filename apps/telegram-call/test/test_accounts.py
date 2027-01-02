@@ -130,5 +130,23 @@ class SetUpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.settings["TELEGRAM_API_HASH"], "right")
 
 
+class QuietPhonesTest(unittest.IsolatedAsyncioTestCase):
+    async def test_only_other_phones_stop_ringing(self):
+        def device(number, platform, current=False, disabled=False):
+            return SimpleNamespace(hash=number, platform=platform, current=current, call_requests_disabled=disabled)
+
+        changed = []
+
+        async def client(request):
+            if type(request).__name__ == "GetAuthorizationsRequest":
+                return SimpleNamespace(authorizations=[
+                    device(0, "Linux", current=True), device(1, "iOS"), device(2, "Android", disabled=True), device(3, "Windows"),
+                ])  # fmt: skip
+            changed.append((request.hash, request.call_requests_disabled, request.encrypted_requests_disabled))
+
+        await accounts.keep_phones_quiet(client)
+        self.assertEqual(changed, [(1, True, None)])
+
+
 if __name__ == "__main__":
     unittest.main()

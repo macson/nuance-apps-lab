@@ -11,7 +11,7 @@ from telethon.tl import types
 
 import carry_over
 import stand_in
-from accounts import set_up
+from accounts import keep_phones_quiet, set_up
 from audio import chime, load_clip, silence
 from line import Line
 from voice import ClipVoice, SoundTest
@@ -167,6 +167,8 @@ async def main(private=None):
     client, me, callers = await set_up(HERE / "mira", settings, private)
 
     try:
+        if settings.get("QUIET_PHONES"):
+            await keep_phones_quiet(client)
         await answer_calls(client, me, callers, voice, settings)
     finally:
         await client.disconnect()

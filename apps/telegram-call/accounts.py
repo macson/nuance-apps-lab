@@ -8,6 +8,7 @@ import logging
 import re
 
 from telethon import TelegramClient, errors
+from telethon.tl import functions
 from telethon.tl.types import User
 
 log = logging.getLogger("accounts")
@@ -103,6 +104,22 @@ async def choose_caller(client, me):
             print("\nThat is Mira's own account. Choose the other one, the account you will call from.")
         else:
             return user
+
+
+async def keep_phones_quiet(client):
+    """Stop this account's calls from also ringing on phones it is signed in on. It stays signed in there.
+
+    The same switch is in Telegram under Settings > Devices, on each device.
+    """
+    try:
+        found = await client(functions.account.GetAuthorizationsRequest())
+        for device in found.authorizations:
+            if device.current or device.call_requests_disabled or not re.search("ios|android", device.platform, re.I):
+                continue
+            await client(functions.account.ChangeAuthorizationSettingsRequest(device.hash, call_requests_disabled=True))
+            log.info("calls to this account no longer ring on its %s device", device.platform)
+    except errors.RPCError as error:
+        log.warning("could not stop calls ringing on the account's phone (%s)", type(error).__name__)
 
 
 async def set_up(session, settings, private, make_client=TelegramClient):
