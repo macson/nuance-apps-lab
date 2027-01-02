@@ -11,14 +11,14 @@ from start import Safe, explain  # noqa: E402
 
 class StartTest(unittest.TestCase):
     def test_the_log_leaves_out_what_is_private(self):
-        Safe.private = {"boss_name"}
+        Safe.private = {"boss_name", "m"}
         self.addCleanup(setattr, Safe, "private", set())
         private = ["+65 9123 4567", "6591234567", "12345", "0123456789abcdef" * 2, "@someone", "Boss_Name", "987654321"]
         text = Safe("%(message)s").format(logging.makeLogRecord({"msg": "a %s b " * len(private), "args": tuple(private)}))
         text = text.split(" ", 2)[2]  # After the date and time.
         for one in private:
             self.assertNotIn(one, text)
-        kept = "CALL ENDED after 60 s: it reached the limit, TelegramServerError, line 120, 3.13.1, 4.5 s"
+        kept = "the main connection timed out, CALL ENDED after 60 s: it reached the limit, TelegramServerError, line 120, 3.13.1, 4.5 s"
         self.assertTrue(Safe("%(message)s").format(logging.makeLogRecord({"msg": kept})).endswith(" " + kept))
 
     def test_explains_common_errors(self):

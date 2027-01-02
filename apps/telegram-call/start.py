@@ -14,7 +14,7 @@ from pathlib import Path
 
 import library_log
 
-VERSION = "7 (1 January 2027)"
+VERSION = "8 (2 January 2027)"
 LOG = Path(__file__).resolve().parent / "log.txt"
 
 
@@ -26,7 +26,7 @@ class Safe(logging.Formatter):
     def format(self, record):
         text = super().format(record)
         for word in sorted(self.private, key=len, reverse=True):
-            text = re.sub(re.escape(word), "[name]", text, flags=re.IGNORECASE)
+            text = re.sub(rf"(?<!\w){re.escape(word)}(?!\w)", "[name]", text, flags=re.IGNORECASE)
         text = re.sub(r"\b[0-9a-fA-F]{24,}\b", "[key]", text)
         text = re.sub(r"(?<![\w.])@\w+", "[name]", text)
         text = re.sub(r"\+?\d(?:[\s()-]?\d){4,}", "[number]", text)
