@@ -1,0 +1,5 @@
+py-tgcalls==3.0.1
+ntgcalls==3.0.7
+telethon==1.46.0
+numpy>=2.2,<3
+aiohttp>=3.9.3,<4
