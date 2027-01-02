@@ -78,8 +78,8 @@ class Telegram:
 
 
 class SetUpTest(unittest.IsolatedAsyncioTestCase):
-    async def set_up(self, telegram, caller, *answers):
-        self.settings = Settings(TELEGRAM_API_ID="1", TELEGRAM_API_HASH="x")
+    async def set_up(self, telegram, caller, *answers, **more):
+        self.settings = Settings(TELEGRAM_API_ID="1", TELEGRAM_API_HASH="x", **more)
         if caller:
             self.settings["ALLOWED_CALLERS"] = caller
         said, self.private = io.StringIO(), set()
@@ -95,6 +95,11 @@ class SetUpTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Mira's account:  Mira (@mira_acc)", said)
         self.assertIn("Who may call:    Boss (@boss)", said)
         self.assertLessEqual({"mira_acc", "Mira", "boss", "Boss"}, self.private)
+
+    async def test_in_the_background_it_asks_nothing(self):
+        me, callers, _ = await self.set_up(Telegram(MIRA), "@boss", BACKGROUND="1")
+        self.assertEqual((me, callers), (1, [2]))
+        self.assertLessEqual({"mira_acc", "boss"}, self.private)
 
     async def test_a_wrong_name_is_asked_for_again(self):
         _, callers, said = await self.set_up(Telegram(MIRA), "@bos", "", "@nobody", "mira_acc", "https://t.me/boss", "")

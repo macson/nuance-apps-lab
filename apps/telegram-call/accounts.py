@@ -139,6 +139,8 @@ async def _settle(client, me, session, settings, private, make_client):
         for user in callers:
             hide(private, user)
         if callers:
+            if settings.get("BACKGROUND"):
+                return client, me, callers
             print(f"\n  Mira's account:  {describe(me)}\n  Who may call:    {', '.join(map(describe, callers))}\n")
             choice = input("Press Enter to start. Or type C to change who may call, M to change Mira's account: ")
         choice = choice.strip().lower()

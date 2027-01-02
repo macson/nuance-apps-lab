@@ -26,9 +26,12 @@ number (not a VoIP one), and your usual Telegram account to call from.
 
    ```bash
    cd apps/telegram-call
-   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-   .venv/bin/python start.py
+   ./start.sh              # asks for what it needs, then answers calls
+   ./start.sh background   # afterwards: keeps running as your own systemd service
    ```
+
+   Sign in separately on each machine. Two machines can't share one
+   `mira.session`: Telegram cancels a login it sees in two places.
 
    The first run asks for the API id and hash (or the path of another
    project's `.env` that has them; it takes those two values and nothing

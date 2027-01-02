@@ -5,16 +5,19 @@ phone numbers, codes, ids and names.
 """
 import asyncio
 import logging
+import os
 import platform
 import queue
 import re
+import signal
 import sys
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
 
 import library_log
 
-VERSION = "8 (2 January 2027)"
+VERSION = "9 (2 January 2027)"
+NEEDS_A_PERSON = 2  # Exit code; start.sh tells the service not to try again after it.
 LOG = Path(__file__).resolve().parent / "log.txt"
 
 
@@ -80,7 +83,11 @@ def main():
     print(f"Telegram call test, version {VERSION}")
     log.info("version %s", VERSION)
     log.info("Python %s on %s %s", platform.python_version(), platform.platform(), platform.machine())
+    # A service is stopped this way. Leave as for Ctrl+C: hang up first, or the library never ends.
+    signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
     while run(log):
+        if os.environ.get("BACKGROUND"):
+            return 1
         try:
             input("\nPress Enter to try again, or close this window: ")
         except (KeyboardInterrupt, EOFError):
@@ -94,7 +101,10 @@ def run(log):
         import main as app
 
         asyncio.run(app.main(private=Safe.private))
-    except (KeyboardInterrupt, EOFError):
+    except (KeyboardInterrupt, EOFError) as stop:
+        if os.environ.get("BACKGROUND") and isinstance(stop, EOFError):
+            log.error("stopped: a question needs an answer. Run ./start.sh by hand once.")
+            sys.exit(NEEDS_A_PERSON)
         print("\nStopped.")
     except SystemExit as stop:
         log.error("stopped: %s", stop)
