@@ -28,6 +28,14 @@ TO_SERVICE_RATE = 16_000
 FROM_SERVICE_RATE = 24_000
 
 
+LOCAL = "ws+unix:"
+
+
+def local_url(path, page="/"):
+    """The address of a service behind a socket file, for a machine whose firewall closes its own ports."""
+    return f"{LOCAL}{path}:{page}"
+
+
 class ServiceVoice(Voice):
     """`greeting` is played as the call connects, before the service says anything."""
 
@@ -38,8 +46,12 @@ class ServiceVoice(Voice):
         self.socket = None
 
     async def open(self):
-        self.http = aiohttp.ClientSession()
-        self.socket = await self.http.ws_connect(self.url, heartbeat=10, timeout=aiohttp.ClientWSTimeout(ws_close=2))
+        url, connector = self.url, None
+        if url.startswith(LOCAL):
+            path, _, page = url.removeprefix(LOCAL).rpartition(":")
+            url, connector = "ws://localhost" + page, aiohttp.UnixConnector(path)
+        self.http = aiohttp.ClientSession(connector=connector)
+        self.socket = await self.http.ws_connect(url, heartbeat=10, timeout=aiohttp.ClientWSTimeout(ws_close=2))
 
     async def close(self):
         if self.socket:

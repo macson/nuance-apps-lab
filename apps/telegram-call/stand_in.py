@@ -8,12 +8,15 @@ end, interruptions included, before the real service is connected.
 """
 import asyncio
 import json
+import sys
+import tempfile
+from pathlib import Path
 
 import numpy as np
 from aiohttp import WSMsgType, web
 
 from audio import RATE, Resampler, tone
-from voice_service import FROM_SERVICE_RATE, TO_SERVICE_RATE
+from voice_service import FROM_SERVICE_RATE, TO_SERVICE_RATE, local_url
 
 LEAD_IN = int(TO_SERVICE_RATE * 0.35) * 2  # Speech is noticed a little after it starts.
 LONGEST = TO_SERVICE_RATE * 2 * 30
@@ -76,12 +79,27 @@ async def talk(request):
     return socket
 
 
-async def start(port=0):
-    """Serve on this machine only. Returns the service's address and how to stop it."""
+_folders = []  # Kept, because a temporary folder deletes itself once nothing holds it.
+
+
+async def start():
+    """Serve this program only. Returns the service's address and how to stop it."""
     app = web.Application()
     app.router.add_get("/", talk)
     runner = web.AppRunner(app)
     await runner.setup()
-    site = web.TCPSite(runner, "127.0.0.1", port)
-    await site.start()
-    return f"ws://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/", runner.cleanup
+    if sys.platform == "win32":
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        return f"ws://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/", runner.cleanup
+    # A file, not a port: a strict firewall can forbid a program to call its own machine.
+    folder = tempfile.TemporaryDirectory(prefix="mira-")
+    _folders.append(folder)
+    path = Path(folder.name) / "voice"
+    await web.UnixSite(runner, path).start()
+
+    async def stop():
+        await runner.cleanup()
+        folder.cleanup()
+
+    return local_url(path), stop

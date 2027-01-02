@@ -1,5 +1,6 @@
 """The questions of a first run, and taking the keys from another project's .env."""
 import contextlib
+import gc
 import io
 import os
 import sys
@@ -64,6 +65,16 @@ class SettingsTest(unittest.TestCase):
         settings = main.Settings()
         settings.keep("ALLOWED_CALLERS", "5")
         self.assertEqual(main.SETTINGS.read_text(), "# mine\nVOICE=clip\nALLOWED_CALLERS=5\n")
+
+
+class VoiceCheckTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_stand_in_can_be_reached_call_after_call(self):
+        voice = await main.pick_voice({"VOICE": "parrot"})
+        gc.collect()
+        for _ in range(2):
+            with self.assertLogs("main", "INFO") as logged:
+                await main.check(voice)
+            self.assertIn("the voice is ready", logged.output[0])
 
 
 if __name__ == "__main__":

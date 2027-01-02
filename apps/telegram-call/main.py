@@ -15,7 +15,7 @@ from accounts import set_up
 from audio import chime, load_clip, silence
 from line import Line
 from voice import ClipVoice, SoundTest
-from voice_service import ServiceVoice
+from voice_service import LOCAL, ServiceVoice
 
 log = logging.getLogger("main")
 HERE = Path(__file__).resolve().parent
@@ -118,7 +118,7 @@ async def pick_voice(config):
         return lambda: ClipVoice(clip)
     if choice == "parrot":
         choice, _stop = await stand_in.start()
-    elif not choice.startswith(("ws://", "wss://")):
+    elif not choice.startswith(("ws://", "wss://", LOCAL)):
         raise SystemExit("VOICE must be test, parrot, clip, or an address that starts with ws:// or wss://.")
     else:
         try:
@@ -129,6 +129,18 @@ async def pick_voice(config):
         else:
             return lambda: OwnVoice(choice, greeting=clip)
     return lambda: ServiceVoice(choice, greeting=clip)
+
+
+async def check(voice):
+    """Try the voice once at the start: if it can't be reached, every call would be declined."""
+    one = voice()
+    try:
+        await one.open()
+        log.info("the voice is ready")
+    except Exception as error:
+        log.error("THE VOICE IS NOT READY, so calls will be declined: %s", error)
+    finally:
+        await one.close()
 
 
 async def watch(line, account, seconds=45):
@@ -151,6 +163,7 @@ async def main(private=None):
     settings = Settings()
     settings.complete()
     voice = await pick_voice(settings)
+    await check(voice)
     client, me, callers = await set_up(HERE / "mira", settings, private)
 
     try:
