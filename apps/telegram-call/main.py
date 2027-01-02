@@ -120,6 +120,14 @@ async def pick_voice(config):
         choice, _stop = await stand_in.start()
     elif not choice.startswith(("ws://", "wss://")):
         raise SystemExit("VOICE must be test, parrot, clip, or an address that starts with ws:// or wss://.")
+    else:
+        try:
+            from own_voice import OwnVoice  # Private, so it is there only if someone put it there.
+        except ModuleNotFoundError as missing:
+            if missing.name != "own_voice":
+                raise
+        else:
+            return lambda: OwnVoice(choice, greeting=clip)
     return lambda: ServiceVoice(choice, greeting=clip)
 
 

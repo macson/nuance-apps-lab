@@ -4,3 +4,7 @@ recordings/
 *.session
 *.session-journal
 log.txt
+
+# Describes a private service; see pick_voice in main.py.
+own_voice.py
+test/test_own_voice.py
